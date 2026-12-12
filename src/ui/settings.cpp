@@ -351,7 +351,11 @@ class SettingsWindow {
     text(1, L"Name", 200, 26, 60, 18, small_font);
     edit(1, ID_PROVIDER_NAME, 200, 42, 180, 22);
     text(1, L"API protocol", 390, 26, 100, 18, small_font);
-    combo(1, ID_PROVIDER_PROTOCOL, 390, 42, 180);
+    HWND protocol_combo = combo(1, ID_PROVIDER_PROTOCOL, 390, 42, 180);
+    AddComboString(protocol_combo, L"OpenAI Chat Completions");
+    AddComboString(protocol_combo, L"OpenAI Responses");
+    AddComboString(protocol_combo, L"Anthropic Messages");
+    SendMessageW(protocol_combo, CB_SETCURSEL, 0, 0);
     text(1, L"Base URL", 200, 72, 70, 18, small_font);
     edit(1, ID_PROVIDER_BASE, 200, 88, page_w - 220, 22);
     text(1, L"API key", 200, 118, 70, 18, small_font);
@@ -404,6 +408,10 @@ class SettingsWindow {
 
   static void AddString(HWND list, const std::wstring& text) {
     SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+  }
+
+  static void AddComboString(HWND combo, const wchar_t* text) {
+    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
   }
 
   void AddControl(int page, HWND control) { page_controls_[page].push_back(control); }
@@ -492,10 +500,6 @@ class SettingsWindow {
     auto key = keys_.find(provider.id);
     SetDlgItemTextW(hwnd_, ID_PROVIDER_KEY, key == keys_.end() ? L"" : Utf8ToWide(key->second).c_str());
     HWND protocol = GetDlgItem(hwnd_, ID_PROVIDER_PROTOCOL);
-    SendMessageW(protocol, CB_RESETCONTENT, 0, 0);
-    AddString(protocol, L"OpenAI Chat Completions");
-    AddString(protocol, L"OpenAI Responses");
-    AddString(protocol, L"Anthropic Messages");
     int selected = 0;
     if (provider.protocol == "openai-responses") selected = 1;
     if (provider.protocol == "anthropic") selected = 2;
@@ -512,7 +516,9 @@ class SettingsWindow {
     provider.base_url = ReadUtf8(hwnd_, ID_PROVIDER_BASE);
     provider.api_key_env = ReadUtf8(hwnd_, ID_PROVIDER_KEY_ENV);
     int protocol = static_cast<int>(SendMessageW(GetDlgItem(hwnd_, ID_PROVIDER_PROTOCOL), CB_GETCURSEL, 0, 0));
-    provider.protocol = protocol == 1 ? "openai-responses" : (protocol == 2 ? "anthropic" : "openai-chat");
+    if (protocol >= 0) {
+      provider.protocol = protocol == 1 ? "openai-responses" : (protocol == 2 ? "anthropic" : "openai-chat");
+    }
     std::string key = ReadUtf8(hwnd_, ID_PROVIDER_KEY);
     if (key.empty()) {
       keys_.erase(provider.id);
