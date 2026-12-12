@@ -71,6 +71,9 @@ class Agent {
   ShellRunner shell_;
   std::size_t saved_len_ = 0;
   bool edited_pending_ = false;
+  // The transcript as the harness had it before the model's pending edit, so a rejected edit can be undone
+  // without dropping what this turn appended.
+  std::vector<Json> pre_edit_items_;
   double turn_start_elapsed_ = 0.0;
   double turn_start_monotonic_ = 0.0;
 };

@@ -70,7 +70,6 @@ class Session {
   bool SaveInfo();
 
   bool LoadTranscriptFromDisk();
-  bool LoadLastGood(std::vector<Json>* out) const;
   void RepairToolPairs();
 
   std::wstring Path(const std::wstring& relative) const;

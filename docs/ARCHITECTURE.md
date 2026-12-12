@@ -49,8 +49,8 @@ log/result.md                final status and reply
 `transcript.json` is the contract. The model can edit, shorten or reorganise it with the `bash` tool.
 Before every model call Feather hashes the file; if it changed, the edited prefix replaces the in-memory
 prefix and the items appended since the last save (this turn's output) stay at the end. A developer/user
-note tells the model what was adopted. If the API rejects the edit, Feather restores
-`transcript.last_good.json`, notes the error and continues. A crash leaves a valid transcript and the next
+note tells the model what was adopted. If the API rejects the edit, Feather puts the transcript back the way
+it was before the edit, notes the error and continues. A crash leaves a valid transcript and the next
 start pairs any unanswered tool call with an error result.
 
 ## The loop

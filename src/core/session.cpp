@@ -213,17 +213,6 @@ bool Session::LoadTranscriptFromDisk() {
   return true;
 }
 
-bool Session::LoadLastGood(std::vector<Json>* out) const {
-  std::string raw;
-  if (!ReadFile(Path(L".state\\transcript.last_good.json"), &raw)) return false;
-  Json root = Json::Parse(raw, nullptr);
-  const Json& list = root.is_object() ? root["items"] : root;
-  if (!list.is_array()) return false;
-  out->clear();
-  for (const Json& item : list.array_items()) out->push_back(item);
-  return true;
-}
-
 bool Session::SaveTranscript(bool accepted_by_api) {
   Json root = Json::Object();
   Json list = Json::Array();

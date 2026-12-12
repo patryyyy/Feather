@@ -203,6 +203,7 @@ void Agent::RunTurn(std::string text) {
   AdoptTranscriptEdit();
   std::vector<Json> parts = TextParts(text);
   session_->items.push_back(provider_->User(parts));
+  if (edited_pending_) pre_edit_items_.push_back(session_->items.back());
   if (session_->title.empty() || session_->title == "New session") {
     session_->title = FirstLine(text, 70);
     if (session_->title.empty()) session_->title = "New session";
@@ -265,22 +266,20 @@ void Agent::RunTurn(std::string text) {
         return;
       }
       if (edited_pending_ && (response.http_status == 400 || response.http_status == 422)) {
-        std::vector<Json> last_good;
-        if (session_->LoadLastGood(&last_good)) {
-          session_->items = last_good;
-          saved_len_ = session_->items.size();
-          AppendNote("[harness] the API rejected your edited transcript (HTTP " +
-                     std::to_string(response.http_status) + "); the last accepted transcript was restored. Error: " +
-                     response.error.substr(0, 1500));
-          session_->Journal("transcript_revert", [&] {
-            Json f = Json::Object();
-            f["error"] = response.error.substr(0, 1500);
-            return f;
-          }());
-          edited_pending_ = false;
-          SaveTranscript(false);
-          continue;
-        }
+        session_->items = pre_edit_items_;
+        pre_edit_items_.clear();
+        AppendNote("[harness] the API rejected your edited transcript (HTTP " +
+                   std::to_string(response.http_status) +
+                   "); the transcript was put back the way it was before your edit. Error: " +
+                   response.error.substr(0, 1500));
+        session_->Journal("transcript_revert", [&] {
+          Json f = Json::Object();
+          f["error"] = response.error.substr(0, 1500);
+          return f;
+        }());
+        edited_pending_ = false;
+        SaveTranscript(false);
+        continue;
       }
       if (response.http_status == 400 && IsUnpaired(response.error) && RepairToolPairs()) continue;
       if ((response.http_status == 400 || response.http_status == 422 || response.http_status == 200) &&
@@ -310,6 +309,7 @@ void Agent::RunTurn(std::string text) {
     }
 
     edited_pending_ = false;
+    pre_edit_items_.clear();
     Account(response);
     if (response.refused) {
       SaveTranscript(true);
@@ -406,7 +406,6 @@ void Agent::SaveTranscript(bool accepted) {
   bool good = accepted && !edited_pending_;
   session_->SaveTranscript(good);
   saved_len_ = session_->items.size();
-  if (accepted) edited_pending_ = false;
 }
 
 bool Agent::AdoptTranscriptEdit() {
@@ -433,6 +432,11 @@ bool Agent::AdoptTranscriptEdit() {
   std::size_t before = session_->items.size();
   std::size_t saved = std::min(saved_len_, session_->items.size());
   std::vector<Json> tail(session_->items.begin() + static_cast<std::ptrdiff_t>(saved), session_->items.end());
+  if (edited_pending_) {
+    pre_edit_items_.insert(pre_edit_items_.end(), tail.begin(), tail.end());
+  } else {
+    pre_edit_items_ = session_->items;
+  }
   session_->items = edited;
   session_->items.insert(session_->items.end(), tail.begin(), tail.end());
   session_->transcript_sha = digest;
