@@ -542,6 +542,7 @@ void MainWindow::BuildMenu() {
   HMENU file = CreatePopupMenu();
   AppendMenuW(file, MF_STRING, ID_NEW_SESSION, L"&New Session\tCtrl+N");
   AppendMenuW(file, MF_STRING, ID_OPEN_FOLDER, L"Add or Switch &Workspace…\tCtrl+O");
+  AppendMenuW(file, MF_STRING, ID_OPEN_WORKSPACE_FOLDER, L"Open Workspace &Folder\tCtrl+Shift+O");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file, MF_STRING, ID_SETTINGS, L"&Settings…\tCtrl+,");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
@@ -762,6 +763,7 @@ void MainWindow::OnCommand(WPARAM wparam, LPARAM lparam) {
   switch (id) {
     case ID_NEW_SESSION: NewSession(); break;
     case ID_OPEN_FOLDER: OpenFolder(); break;
+    case ID_OPEN_WORKSPACE_FOLDER: OpenWorkspaceFolder(); break;
     case ID_SETTINGS: OpenSettings(); break;
     case ID_SEND: SendMessageText(); break;
     case ID_STOP: StopTurn(); break;
@@ -1515,6 +1517,20 @@ void MainWindow::ApplyGeneralSettingsToSession() {
   session_.config.stream_idle_timeout_ms = app_settings_.stream_idle_timeout_ms;
   session_.SaveConfig();
   if (agent_ && !running_) agent_->ApplyConfig(session_.config);
+}
+
+void MainWindow::OpenWorkspaceFolder() {
+  EnsureActiveWorkspace();
+  std::wstring path = Utf8ToWide(ActiveWorkspacePath());
+  if (path.empty()) path = Utf8ToWide(session_.config.workdir);
+  if (path.empty() || !IsDirectory(path)) {
+    MessageBoxW(hwnd_,
+                L"There is no workspace folder to open. Add one in Settings → Workspaces, or use "
+                L"File → Add or Switch Workspace.",
+                L"Feather", MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+  RevealInExplorer(path);
 }
 
 void MainWindow::RevealDataFolder() { RevealInExplorer(FeatherHome()); }

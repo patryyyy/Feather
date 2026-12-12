@@ -72,6 +72,7 @@ class MainWindow : public AgentCallbacks {
   void SendMessageText();
   void StopTurn();
   void OpenFolder();
+  void OpenWorkspaceFolder();
   void OpenSettings();
   void RevealDataFolder();
   void ShowAbout();
