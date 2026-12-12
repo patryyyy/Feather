@@ -15,7 +15,7 @@ Feather.exe  ── one agent loop ──▶  model API (Responses / Chat Comple
      └── native Win32 window: workspaces, sessions, conversation, composer, meter, settings
 ```
 
-![Feather running on Windows](docs/assets/feather-window.png)
+![Feather running on Windows](docs/assets/feather-xp.png)
 
 ## What is here
 
