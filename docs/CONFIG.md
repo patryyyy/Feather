@@ -42,7 +42,7 @@ blank removes it, and **Clear** empties the editor.
     "show_reasoning": true,
     "stream": true,
     "compaction": false,
-    "bash_timeout_s": 120,
+    "cmd_timeout_s": 120,
     "stream_idle_timeout_ms": 300000
   }
 }
@@ -121,7 +121,7 @@ and Settings. The transcript format remains the provider-native format documente
 | `show_reasoning` | Show reasoning/thinking blocks in the conversation. |
 | `stream` | Use streaming SSE. Anthropic always streams in Feather. |
 | `compaction` | Opt-in automatic compaction near the limit. |
-| `bash_timeout_s` | Default command timeout. |
+| `cmd_timeout_s` | Default command timeout. `bash_timeout_s` is still read for old files. |
 | `stream_idle_timeout_ms` | Reconnect when no reply data arrives for this long. |
 
 Advanced session keys (`max_output_tokens`, `max_turns`, `max_cost_usd`, `request_max_retries`,

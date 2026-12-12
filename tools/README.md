@@ -1,7 +1,7 @@
 # Tools
 
 - `fake_model_server.py` — a scripted local server for integration checks. It implements enough of the
-  OpenAI Responses, OpenAI Chat Completions and Anthropic Messages streaming formats to ask for one `bash`
+  OpenAI Responses, OpenAI Chat Completions and Anthropic Messages streaming formats to ask for one `cmd`
   call and then reply. Point a test `config.json` at `http://127.0.0.1:8766` and launch Feather with
   `FEATHER_HOME` set to the test folder:
 

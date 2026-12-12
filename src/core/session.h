@@ -12,7 +12,7 @@ namespace feather {
 struct Meta {
   int turn = 0;
   int model_calls = 0;
-  int bash_calls = 0;
+  int cmd_calls = 0;
   int tool_calls = 0;
   int transcript_edits = 0;
   int64_t input_tokens = 0;

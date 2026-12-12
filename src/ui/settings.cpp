@@ -435,7 +435,7 @@ class SettingsWindow {
     CheckDlgButton(hwnd_, ID_GENERAL_SHOW, working_.show_reasoning ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd_, ID_GENERAL_STREAM, working_.stream ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd_, ID_GENERAL_COMPACT, working_.compaction_enabled ? BST_CHECKED : BST_UNCHECKED);
-    SetDlgItemTextW(hwnd_, ID_GENERAL_TIMEOUT, std::to_wstring(working_.bash_timeout_s).c_str());
+    SetDlgItemTextW(hwnd_, ID_GENERAL_TIMEOUT, std::to_wstring(working_.cmd_timeout_s).c_str());
     loading_ = false;
   }
 
@@ -444,8 +444,8 @@ class SettingsWindow {
     working_.show_reasoning = IsDlgButtonChecked(hwnd_, ID_GENERAL_SHOW) == BST_CHECKED;
     working_.stream = IsDlgButtonChecked(hwnd_, ID_GENERAL_STREAM) == BST_CHECKED;
     working_.compaction_enabled = IsDlgButtonChecked(hwnd_, ID_GENERAL_COMPACT) == BST_CHECKED;
-    working_.bash_timeout_s =
-        ClampInt(ReadUtf8(hwnd_, ID_GENERAL_TIMEOUT), working_.bash_timeout_s, 1, 86400);
+    working_.cmd_timeout_s =
+        ClampInt(ReadUtf8(hwnd_, ID_GENERAL_TIMEOUT), working_.cmd_timeout_s, 1, 86400);
   }
 
   void RefreshProviderList() {

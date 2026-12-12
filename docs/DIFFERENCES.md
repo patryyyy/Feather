@@ -1,12 +1,13 @@
 # What Feather keeps, and what it leaves out
 
-Feather follows FreeHand's model-facing design: one `bash` tool, a short descriptive prompt, a transcript
+Feather follows FreeHand's model-facing design: one `cmd` tool, a short descriptive prompt, a transcript
 the model owns, and a meter. It is not a line-by-line port of the Python and JavaScript repositories.
 
 ## Kept
 
 - The `prompt.md` shape, with the transcript path and image-part placeholder substituted at runtime.
-- Our own system prompt describes the Windows shell accurately; the model still sees only one `bash` tool.
+- Our own system prompt describes the Windows shell accurately; the model still sees only one `cmd` tool, and it
+  also names the workspace that is the default read/write folder.
 - Transcript as the source of truth, editable by the model, with `last_good` recovery and crash pairing.
 - No plan mode, todo tool, subagent tool, approval prompt or automatic compaction by default.
 - The provider wire formats for Responses, Chat Completions and Anthropic Messages, including SSE, retry
@@ -16,9 +17,10 @@ the model owns, and a meter. It is not a line-by-line port of the Python and Jav
 
 ## Changed for Windows XP
 
-- **Shell.** FreeHand runs `bash -lc`; Feather keeps the tool name `bash` for transcript compatibility but
-  executes a temporary `.cmd` through `cmd.exe /d /s /c`. Tool descriptions and the prompt say so. The
-  command's process tree is owned by a job object, so Stop kills children too.
+- **Shell.** FreeHand runs `bash -lc`; Feather executes a temporary `.cmd` through `cmd.exe /d /s /c` and names
+  the tool `cmd`, so the model is not led towards POSIX syntax. Tool descriptions and the prompt say so. The
+  command's process tree is owned by a job object, so Stop kills children too. Transcripts written by 0.1 sessions
+  keep their `bash` calls; only new calls use `cmd`.
 - **GUI.** Electron and `freehand web` are replaced by a single Win32 window with a GDI+-painted
   conversation. There is no local HTTP server, HTML, JavaScript or browser.
 - **Proxy/TLS.** WinHTTP is used directly. Stock XP Schannel cannot speak TLS 1.2; a local gateway over HTTP
@@ -46,8 +48,9 @@ the model owns, and a meter. It is not a line-by-line port of the Python and Jav
 - `src/freehand/runtime` upstream is standard-library Python; Feather's equivalents are
   `src/core/agent.cpp`, `providers.cpp`, `shell.cpp` and `http.cpp`.
 - The transcript is provider-native. Feather also keeps the same JSON shape so the files remain readable.
-- Some DeepSeek-compatible gateways return tool calls as DSML text instead of `tool_calls`; the Chat provider
-  recognises that markup, turns it into a normal tool call and keeps the markup out of the transcript.
+- Some DeepSeek-compatible gateways return tool calls as DSML text instead of `tool_calls`, and StepFun-style
+  chat models write them as `<tool_call>` / `<function=>` / `<parameter=>` tags in the message text; the Chat
+  provider recognises both, turns them into normal tool calls and keeps the markup out of the transcript.
 - Token estimates are used only for display/compaction; exact token counts come from the provider usage.
 - The status line's context number is the last request's input token count, as upstream.
 - The price table is a snapshot. It will drift; the UI says "cost unknown" rather than inventing a number.

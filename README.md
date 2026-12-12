@@ -3,7 +3,7 @@
 Feather is a native C++ port of the [Microsoft FreeHand](https://github.com/microsoft/FreeHand) agent harness
 for **Windows XP SP3**.
 
-It keeps FreeHand's central idea: give the model a small runtime description, one `bash` tool, its own editable
+It keeps FreeHand's central idea: give the model a small runtime description, one `cmd` tool, its own editable
 transcript, and a meter for context, cost and time. The web/Electron frontend is not part of Feather. The desktop
 experience is a single Win32 program built with GDI+ and the classic Windows controls, so it runs on a machine
 that has no Node.js, Electron or modern browser.
@@ -11,7 +11,7 @@ that has no Node.js, Electron or modern browser.
 ```
 Feather.exe  ── one agent loop ──▶  model API (Responses / Chat Completions / Messages)
      │                 │
-     │                 └── cmd.exe (the "bash" tool) + transcript.json the model can edit
+     │                 └── cmd.exe (the "cmd" tool) + transcript.json the model can edit
      └── native Win32 window: workspaces, sessions, conversation, composer, meter, settings
 ```
 
@@ -20,8 +20,8 @@ Feather.exe  ── one agent loop ──▶  model API (Responses / Chat Comple
 ## What is here
 
 - **Native core, no frontend layer.** No HTML, JavaScript, Electron or local web server.
-- **One tool: `bash`.** On POSIX FreeHand runs `bash -lc`; Feather runs `cmd.exe /d /s /c` on Windows XP while keeping
-  the same transcript format and tool name. The command may set `timeout_s`.
+- **One tool: `cmd`.** It runs `cmd.exe /d /s /c` on Windows XP, and the tool name, description and prompt all say
+  so, so the model writes Windows syntax instead of POSIX shell. The command may set `timeout_s`.
 - **Editable context.** `transcript.json` is written after every turn. If the model edits it, Feather adopts the
   edit before the next call, with a last-good copy for recovery.
 - **Providers and models.** Add any number of providers (OpenAI Chat Completions, OpenAI Responses or Anthropic

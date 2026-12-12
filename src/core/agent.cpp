@@ -147,6 +147,9 @@ void Agent::ResetProvider() {
   provider_.reset(MakeProvider(session_->config.provider));
   prompt_ = PromptTemplate();
   prompt_ = ReplaceAll(prompt_, "{transcript_path}", WideToUtf8(session_->Path(L"transcript.json")));
+  std::string workspace = session_->config.workdir;
+  if (workspace.empty()) workspace = WideToUtf8(DefaultWorkspace(session_->id));
+  prompt_ = ReplaceAll(prompt_, "{workdir}", workspace);
   prompt_ = ReplaceAll(prompt_, "{image_part}", provider_->ImagePart());
 }
 
@@ -564,16 +567,16 @@ std::string Agent::ToolCallResult(const ToolCall& call, int index, bool* cancell
     return call.name + ": arguments must be a JSON object; nothing was run. Received: " +
            call.arguments.substr(0, 500);
   }
-  if (call.name != "bash") return "unknown tool " + call.name;
-  session_->meta.bash_calls += 1;
+  if (call.name != "cmd") return "unknown tool " + call.name;
+  session_->meta.cmd_calls += 1;
   if (!args["command"].is_string()) {
-    return "bash: missing or invalid argument 'command'; nothing was run. Received: " +
+    return "cmd: missing or invalid argument 'command'; nothing was run. Received: " +
            args.dump(-1).substr(0, 500);
   }
   std::string command = args["command"].as_string();
   std::string description = args["description"].as_string();
   if (description.empty()) description = FirstLine(command, 90);
-  int timeout = session_->config.bash_timeout_s;
+  int timeout = session_->config.cmd_timeout_s;
   if (args.has("timeout_s") && !args["timeout_s"].is_null()) {
     if (args["timeout_s"].is_number()) {
       timeout = static_cast<int>(args["timeout_s"].as_int64(timeout));
@@ -582,21 +585,21 @@ std::string Agent::ToolCallResult(const ToolCall& call, int index, bool* cancell
       char* end = nullptr;
       long value = std::strtol(raw.c_str(), &end, 10);
       if (!end || *end != '\0' || value < 1 || value > 86400) {
-        return "bash: timeout_s must be a number of seconds; nothing was run";
+        return "cmd: timeout_s must be a number of seconds; nothing was run";
       }
       timeout = static_cast<int>(value);
     } else {
-      return "bash: timeout_s must be a number of seconds; nothing was run";
+      return "cmd: timeout_s must be a number of seconds; nothing was run";
     }
   }
-  if (timeout < 1 || timeout > 86400) return "bash: timeout_s must be between 1 and 86400 seconds";
+  if (timeout < 1 || timeout > 86400) return "cmd: timeout_s must be between 1 and 86400 seconds";
 
   std::wstring workdir = CurrentWorkingDir();
   std::wstring output_path = session_->OutputPath(session_->meta.turn, index);
-  if (callbacks_) callbacks_->OnToolStart("bash", description, command);
+  if (callbacks_) callbacks_->OnToolStart("cmd", description, command);
   session_->Journal("tool_call", [&] {
     Json f = Json::Object();
-    f["tool"] = "bash";
+    f["tool"] = "cmd";
     f["args"] = args;
     return f;
   }());
@@ -604,10 +607,10 @@ std::string Agent::ToolCallResult(const ToolCall& call, int index, bool* cancell
   ShellResult result = shell_.Run(command, workdir, timeout, &cancelled_, output_path);
   if (result.cancelled || cancelled_.load()) {
     if (cancelled) *cancelled = true;
-    if (callbacks_) callbacks_->OnToolEnd("bash", -1, "[interrupted]");
+    if (callbacks_) callbacks_->OnToolEnd("cmd", -1, "[interrupted]");
     session_->Journal("tool_result", [&] {
       Json f = Json::Object();
-      f["tool"] = "bash";
+      f["tool"] = "cmd";
       f["exit_code"] = -1;
       f["cancelled"] = true;
       return f;
@@ -617,8 +620,8 @@ std::string Agent::ToolCallResult(const ToolCall& call, int index, bool* cancell
 
   std::string final_text;
   if (!result.launched) {
-    final_text = "bash: " + result.error;
-    if (callbacks_) callbacks_->OnToolEnd("bash", -1, final_text);
+    final_text = "cmd: " + result.error;
+    if (callbacks_) callbacks_->OnToolEnd("cmd", -1, final_text);
   } else {
     std::string shown = TruncateMiddle(result.output, static_cast<std::size_t>(session_->config.tool_output_max_chars),
                                        WideToUtf8(output_path));
@@ -634,10 +637,10 @@ std::string Agent::ToolCallResult(const ToolCall& call, int index, bool* cancell
     final_text = shown + tail.str();
     std::string preview = final_text;
     if (preview.size() > 6000) preview = preview.substr(0, 6000) + "\n…";
-    if (callbacks_) callbacks_->OnToolEnd("bash", result.exit_code, preview);
+    if (callbacks_) callbacks_->OnToolEnd("cmd", result.exit_code, preview);
     session_->Journal("tool_result", [&] {
       Json f = Json::Object();
-      f["tool"] = "bash";
+      f["tool"] = "cmd";
       f["exit_code"] = result.exit_code;
       f["killed"] = result.killed;
       f["duration_s"] = result.duration_s;

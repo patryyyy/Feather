@@ -18,8 +18,12 @@ const char* kPromptTemplate =
     "executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the "
     "task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the "
     "task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\n"
-    "Tool: bash. On this Windows XP machine the tool runs commands with cmd.exe /d /s /c; use Windows shell "
-    "syntax.\n\n"
+    "Tool: cmd. On this Windows XP machine it runs a command line with cmd.exe /d /s /c: use Windows cmd syntax "
+    "(dir, type, echo with > and >>, copy, findstr). POSIX shell syntax is not available: there is no cat, ls, pwd, "
+    "grep or heredoc. Call the tool to run a command; a command written in a reply as text or inside a code block is "
+    "not executed.\n\n"
+    "Your default read and write folder is the current workspace: {workdir}. Relative paths are resolved there, and "
+    "that is where your work belongs unless the person says otherwise.\n\n"
     "Your editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit "
     "it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good "
     "context management should reduce overhead and remove irrelevant information from the context so you can stay "
@@ -67,7 +71,7 @@ Json MetaToJson(const Meta& meta) {
   Json out = Json::Object();
   out["turn"] = meta.turn;
   out["model_calls"] = meta.model_calls;
-  out["bash_calls"] = meta.bash_calls;
+  out["cmd_calls"] = meta.cmd_calls;
   out["tool_calls"] = meta.tool_calls;
   out["transcript_edits"] = meta.transcript_edits;
   out["input_tokens"] = meta.input_tokens;
@@ -94,7 +98,8 @@ Meta MetaFromJson(const Json& value) {
   if (!value.is_object()) return meta;
   meta.turn = static_cast<int>(value["turn"].as_int64(meta.turn));
   meta.model_calls = static_cast<int>(value["model_calls"].as_int64(meta.model_calls));
-  meta.bash_calls = static_cast<int>(value["bash_calls"].as_int64(meta.bash_calls));
+  const Json& cmd_calls = value.has("cmd_calls") ? value["cmd_calls"] : value["bash_calls"];
+  meta.cmd_calls = static_cast<int>(cmd_calls.as_int64(meta.cmd_calls));
   meta.tool_calls = static_cast<int>(value["tool_calls"].as_int64(meta.tool_calls));
   meta.transcript_edits = static_cast<int>(value["transcript_edits"].as_int64(meta.transcript_edits));
   meta.input_tokens = value["input_tokens"].as_int64(0);

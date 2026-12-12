@@ -1,6 +1,6 @@
 """Fake Responses/Chat/Anthropic endpoints for Feather integration checks.
 
-One scripted turn: first call asks for `bash`, the call with that tool result replies.
+One scripted turn: first call asks for `cmd`, the call with that tool result replies.
 Usage: python tools/fake_model_server.py [port]
 """
 from __future__ import annotations
@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
             output = [
                 {"type": "message", "id": "msg_1", "role": "assistant",
                  "content": [{"type": "output_text", "text": text}]},
-                {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "bash",
+                {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "cmd",
                  "arguments": json.dumps({"command": command, "description": "Run responses test",
                                           "timeout_s": 120})},
             ]
@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"choices": [{"index": 0, "delta": {"content": "Running the test now."}}]},
                 {"choices": [{"index": 0, "delta": {"tool_calls": [{
                     "index": 0, "id": "call_chat_1", "type": "function",
-                    "function": {"name": "bash", "arguments": json.dumps(
+                    "function": {"name": "cmd", "arguments": json.dumps(
                         {"command": "echo chat-ok", "description": "Run chat test", "timeout_s": 15})}}]}}]},
                 {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
                  "usage": {"prompt_tokens": 111, "completion_tokens": 33,
@@ -119,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "delta": {"type": "text_delta", "text": "I'll check. "}}, "content_block_delta"))
             self.wfile.write(sse({"type": "content_block_stop", "index": 0}, "content_block_stop"))
             self.wfile.write(sse({"type": "content_block_start", "index": 1,
-                                  "content_block": {"type": "tool_use", "id": "toolu_1", "name": "bash",
+                                  "content_block": {"type": "tool_use", "id": "toolu_1", "name": "cmd",
                                                     "input": {}}}, "content_block_start"))
             args = json.dumps({"command": "echo anthropic-ok", "description": "Run Anthropic test",
                                "timeout_s": 15})

@@ -46,7 +46,7 @@ log/result.md                final status and reply
 .state/transcript.last_good.json   last transcript the API accepted
 ```
 
-`transcript.json` is the contract. The model can edit, shorten or reorganise it with the `bash` tool.
+`transcript.json` is the contract. The model can edit, shorten or reorganise it with the `cmd` tool.
 Before every model call Feather hashes the file; if it changed, the edited prefix replaces the in-memory
 prefix and the items appended since the last save (this turn's output) stay at the end. A developer/user
 note tells the model what was adopted. If the API rejects the edit, Feather puts the transcript back the way
@@ -61,7 +61,7 @@ start pairs any unanswered tool call with an error result.
 2. Adopt any transcript edit, optionally compact near the context limit.
 3. Call the provider with retries for transport errors, rate limits and failed streams.
 4. Account usage/cost, detect refusals, empty replies and incomplete responses.
-5. Append assistant items; for each `bash` call run the command and append its result.
+5. Append assistant items; for each `cmd` call run the command and append its result.
 6. Append a one-line harness status note (turn, context, tokens, cost, elapsed) when enabled.
 7. Save transcript and metadata; repeat until a reply without tool calls ends the turn.
 
@@ -86,7 +86,7 @@ models of the same protocol keeps the transcript and updates the context window 
 
 ## Shell tool
 
-One tool, `bash`, with `command`, `description` and optional `timeout_s`. On Windows XP the command is
+One tool, `cmd`, with `command`, `description` and optional `timeout_s`. On Windows XP the command is
 executed as:
 
 ```

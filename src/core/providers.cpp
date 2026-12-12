@@ -12,11 +12,12 @@
 namespace feather {
 namespace {
 
-const char* kBashDescription =
-    "Run a shell command with cmd.exe (/d /s /c) as the current user in the workdir from config.json. Returns "
-    "combined stdout+stderr and the exit code; the process tree is killed after timeout_s seconds (default from "
-    "config.json). For a job that should keep running, start it detached and log to a file: start /b CMD > LOG 2>&1, "
-    "then read LOG later. Use Windows cmd syntax.";
+const char* kCmdDescription =
+    "Run a command line with cmd.exe (/d /s /c) as the current user; it starts in the current workspace folder. Use "
+    "Windows cmd syntax: dir, type, echo with > and >>, copy, findstr. There is no cat, ls, pwd, grep or heredoc. "
+    "Returns combined stdout+stderr and the exit code; the process tree is killed after timeout_s seconds (default "
+    "from config.json). For a job that should keep running, start it detached and log to a file: start /b CMD > LOG "
+    "2>&1, then read LOG later.";
 
 std::string AsString(const Json& value, const std::string& fallback = "") {
   return value.is_string() ? value.as_string() : fallback;
@@ -209,6 +210,65 @@ bool ParseDsmlToolCalls(const std::string& content, std::string* cleaned, std::v
   if (calls->empty()) return false;
   std::string head = content.substr(0, block_start);
   std::string tail = closing + 1 < content.size() ? content.substr(closing + 1) : std::string();
+  *cleaned = TrimNewlines(head + (head.empty() || tail.empty() ? "" : "\n") + tail);
+  return true;
+}
+
+// Some gateways write the tool call into the message text as tags instead of using the tool_calls array:
+//   <tool_call_ID>
+//   <function=cmd>
+//   <parameter=command>
+//   ...
+//   </parameter>
+//   </function>
+//   </tool_call_ID>
+bool ParseTaggedToolCalls(const std::string& content, std::string* cleaned, std::vector<ToolCall>* calls) {
+  std::size_t open = content.find("<tool_call");
+  if (open == std::string::npos) return false;
+  std::size_t open_end = content.find('>', open);
+  if (open_end == std::string::npos) return false;
+  std::string tag = content.substr(open + 1, open_end - open - 1);
+  std::string close_tag = "</" + tag + ">";
+  std::size_t block_end = content.find(close_tag, open_end + 1);
+  if (block_end == std::string::npos) return false;
+  std::string region = content.substr(open_end + 1, block_end - open_end - 1);
+  std::string id = tag.size() > std::strlen("tool_call_") ? tag.substr(std::strlen("tool_call_")) : std::string();
+  std::size_t search = 0;
+  int counter = 0;
+  while (true) {
+    std::size_t function = region.find("<function=", search);
+    if (function == std::string::npos) break;
+    std::size_t name_start = function + std::strlen("<function=");
+    std::size_t name_end = region.find('>', name_start);
+    if (name_end == std::string::npos) break;
+    std::string name = TrimNewlines(region.substr(name_start, name_end - name_start));
+    std::size_t body_end = region.find("</function>", name_end);
+    if (body_end == std::string::npos) body_end = region.size();
+    Json args = Json::Object();
+    std::size_t param = name_end;
+    while (true) {
+      std::size_t parameter = region.find("<parameter=", param);
+      if (parameter == std::string::npos || parameter > body_end) break;
+      std::size_t key_start = parameter + std::strlen("<parameter=");
+      std::size_t key_end = region.find('>', key_start);
+      if (key_end == std::string::npos) break;
+      std::string key = TrimNewlines(region.substr(key_start, key_end - key_start));
+      std::size_t value_end = region.find("</parameter>", key_end);
+      if (value_end == std::string::npos) break;
+      args[key] = TrimNewlines(region.substr(key_end + 1, value_end - key_end - 1));
+      param = value_end + std::strlen("</parameter>");
+    }
+    ToolCall call;
+    call.call_id = "call_" + (id.empty() ? RandomHex(4) : id) + "_" + std::to_string(++counter);
+    call.name = name;
+    call.arguments = args.dump(-1);
+    calls->push_back(call);
+    search = body_end + std::strlen("</function>");
+  }
+  if (calls->empty()) return false;
+  std::size_t after = block_end + close_tag.size();
+  std::string head = content.substr(0, open);
+  std::string tail = after < content.size() ? content.substr(after) : std::string();
   *cleaned = TrimNewlines(head + (head.empty() || tail.empty() ? "" : "\n") + tail);
   return true;
 }
@@ -846,7 +906,9 @@ class ChatProvider : public Provider {
         if (delta["content"].is_string()) {
           std::string piece = delta["content"].as_string();
           content_acc += piece;
-          if (sink && content_acc.find("DSML") == std::string::npos) sink("text", piece);
+          bool markup = content_acc.find("DSML") != std::string::npos ||
+                        content_acc.find("<tool_call") != std::string::npos;
+          if (sink && !markup) sink("text", piece);
         }
         if (delta["reasoning_content"].is_string() || delta["reasoning"].is_string()) {
           std::string piece = AsString(delta["reasoning_content"], AsString(delta["reasoning"]));
@@ -952,13 +1014,14 @@ class ChatProvider : public Provider {
       model_name = AsString(response["model"], model_name);
     }
     if (message["content"].is_string() && !message["tool_calls"].is_array()) {
-      std::vector<ToolCall> dsml_calls;
+      const std::string text = message["content"].as_string();
+      std::vector<ToolCall> inline_calls;
       std::string cleaned;
-      if (ParseDsmlToolCalls(message["content"].as_string(), &cleaned, &dsml_calls)) {
+      if (ParseTaggedToolCalls(text, &cleaned, &inline_calls) || ParseDsmlToolCalls(text, &cleaned, &inline_calls)) {
         message["content"] = cleaned;
         if (config.stream) content_acc = cleaned;
         Json list = Json::Array();
-        for (const ToolCall& call : dsml_calls) {
+        for (const ToolCall& call : inline_calls) {
           Json item = Json::Object();
           item["id"] = call.call_id;
           item["type"] = "function";
@@ -1002,7 +1065,8 @@ class ChatProvider : public Provider {
  private:
   static Json ChatTools() {
     Json out = Json::Array();
-    for (const Json& tool : ToolSpecs().array_items()) {
+    const Json specs = ToolSpecs();
+    for (const Json& tool : specs.array_items()) {
       Json item = Json::Object();
       item["type"] = "function";
       Json function = Json::Object();
@@ -1401,7 +1465,8 @@ class AnthropicProvider : public Provider {
  private:
   static Json AnthropicTools() {
     Json out = Json::Array();
-    for (const Json& tool : ToolSpecs().array_items()) {
+    const Json specs = ToolSpecs();
+    for (const Json& tool : specs.array_items()) {
       Json item = Json::Object();
       item["name"] = tool["name"];
       item["description"] = tool["description"];
@@ -1533,8 +1598,8 @@ Json ToolSpecs() {
   Json tools = Json::Array();
   Json tool = Json::Object();
   tool["type"] = "function";
-  tool["name"] = "bash";
-  tool["description"] = kBashDescription;
+  tool["name"] = "cmd";
+  tool["description"] = kCmdDescription;
   Json parameters = Json::Object();
   parameters["type"] = "object";
   Json properties = Json::Object();

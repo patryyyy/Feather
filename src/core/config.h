@@ -26,7 +26,7 @@ struct Config {
   bool parallel_tool_calls = true;
   bool keep_reasoning_items = true;
   std::string workdir;
-  int bash_timeout_s = 120;
+  int cmd_timeout_s = 120;
   int tool_output_max_chars = 40000;
   bool status_line = true;
   int max_turns = 1000;

@@ -69,8 +69,8 @@ int main() {
   Check(BaseModelName("gw-gpt-6-astra") == "gpt-6-astra", "base model name");
   Check(ErrorDetail("{\"error\":{\"message\":\"no credit\"}}") == "no credit", "error detail");
 
-  Config cfg = Config::FromJson(Json::Parse("{\"model\":\"m\",\"bash_timeout_s\":5,\"workdir\":\"C:\\\\tmp\"}"));
-  Check(cfg.model == "m" && cfg.bash_timeout_s == 5, "config load");
+  Config cfg = Config::FromJson(Json::Parse("{\"model\":\"m\",\"cmd_timeout_s\":5,\"workdir\":\"C:\\\\tmp\"}"));
+  Check(cfg.model == "m" && cfg.cmd_timeout_s == 5, "config load");
 
   Check(FirstLine("  hello world\nsecond", 80) == "hello world", "first line");
 

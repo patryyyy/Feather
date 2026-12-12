@@ -152,7 +152,8 @@ AppSettings AppSettings::Load(const std::wstring& path) {
       app.show_reasoning = ReadBool(general["show_reasoning"], app.show_reasoning);
       app.stream = ReadBool(general["stream"], app.stream);
       app.compaction_enabled = ReadBool(general["compaction"], app.compaction_enabled);
-      app.bash_timeout_s = static_cast<int>(ReadInt(general["bash_timeout_s"], app.bash_timeout_s));
+      const Json& timeout = general.has("cmd_timeout_s") ? general["cmd_timeout_s"] : general["bash_timeout_s"];
+      app.cmd_timeout_s = static_cast<int>(ReadInt(timeout, app.cmd_timeout_s));
       app.stream_idle_timeout_ms =
           static_cast<int>(ReadInt(general["stream_idle_timeout_ms"], app.stream_idle_timeout_ms));
     }
@@ -190,15 +191,15 @@ AppSettings AppSettings::Load(const std::wstring& path) {
     app.show_reasoning = legacy.show_reasoning;
     app.stream = legacy.stream;
     app.compaction_enabled = legacy.compaction_enabled;
-    app.bash_timeout_s = legacy.bash_timeout_s;
+    app.cmd_timeout_s = legacy.cmd_timeout_s;
     app.stream_idle_timeout_ms = legacy.stream_idle_timeout_ms;
 
     std::string key;
     if (LoadApiKey(&key) && !key.empty()) SaveProviderKey(provider.id, key);
   }
 
-  if (app.bash_timeout_s < 1) app.bash_timeout_s = 1;
-  if (app.bash_timeout_s > 86400) app.bash_timeout_s = 86400;
+  if (app.cmd_timeout_s < 1) app.cmd_timeout_s = 1;
+  if (app.cmd_timeout_s > 86400) app.cmd_timeout_s = 86400;
   if (app.stream_idle_timeout_ms < 1000) app.stream_idle_timeout_ms = 1000;
   app.Normalize();
   return app;
@@ -218,7 +219,7 @@ bool AppSettings::Save(const std::wstring& path) const {
   general["show_reasoning"] = show_reasoning;
   general["stream"] = stream;
   general["compaction"] = compaction_enabled;
-  general["bash_timeout_s"] = bash_timeout_s;
+  general["cmd_timeout_s"] = cmd_timeout_s;
   general["stream_idle_timeout_ms"] = stream_idle_timeout_ms;
   root["general"] = general;
   return WriteFileAtomic(path, root.dump(1) + "\n");
@@ -352,7 +353,7 @@ Config BuildSessionConfig(const AppSettings& app, const ProviderSpec& provider, 
   config.show_reasoning = app.show_reasoning;
   config.stream = app.stream;
   config.compaction_enabled = app.compaction_enabled;
-  config.bash_timeout_s = app.bash_timeout_s;
+  config.cmd_timeout_s = app.cmd_timeout_s;
   config.stream_idle_timeout_ms = app.stream_idle_timeout_ms;
   return config;
 }

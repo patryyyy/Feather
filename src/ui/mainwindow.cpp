@@ -1195,7 +1195,7 @@ void MainWindow::NewSession(const ModelChoice* choice) {
   cfg.show_reasoning = app_settings_.show_reasoning;
   cfg.stream = app_settings_.stream;
   cfg.compaction_enabled = app_settings_.compaction_enabled;
-  cfg.bash_timeout_s = app_settings_.bash_timeout_s;
+  cfg.cmd_timeout_s = app_settings_.cmd_timeout_s;
   cfg.stream_idle_timeout_ms = app_settings_.stream_idle_timeout_ms;
 
   Session next;
@@ -1511,7 +1511,7 @@ void MainWindow::ApplyGeneralSettingsToSession() {
   session_.config.show_reasoning = app_settings_.show_reasoning;
   session_.config.stream = app_settings_.stream;
   session_.config.compaction_enabled = app_settings_.compaction_enabled;
-  session_.config.bash_timeout_s = app_settings_.bash_timeout_s;
+  session_.config.cmd_timeout_s = app_settings_.cmd_timeout_s;
   session_.config.stream_idle_timeout_ms = app_settings_.stream_idle_timeout_ms;
   session_.SaveConfig();
   if (agent_ && !running_) agent_->ApplyConfig(session_.config);

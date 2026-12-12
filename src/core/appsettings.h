@@ -47,7 +47,7 @@ struct AppSettings {
   bool show_reasoning = true;
   bool stream = true;
   bool compaction_enabled = false;
-  int bash_timeout_s = 120;
+  int cmd_timeout_s = 120;
   int stream_idle_timeout_ms = 300000;
 
   static AppSettings Load(const std::wstring& path);

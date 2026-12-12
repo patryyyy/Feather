@@ -102,7 +102,8 @@ Config Config::FromJson(const Json& value) {
   cfg.parallel_tool_calls = ReadBool(value["parallel_tool_calls"], cfg.parallel_tool_calls);
   cfg.keep_reasoning_items = ReadBool(value["keep_reasoning_items"], cfg.keep_reasoning_items);
   cfg.workdir = ReadString(value["workdir"], cfg.workdir);
-  cfg.bash_timeout_s = static_cast<int>(ReadInt(value["bash_timeout_s"], cfg.bash_timeout_s));
+  const Json& timeout = value.has("cmd_timeout_s") ? value["cmd_timeout_s"] : value["bash_timeout_s"];
+  cfg.cmd_timeout_s = static_cast<int>(ReadInt(timeout, cfg.cmd_timeout_s));
   cfg.tool_output_max_chars = static_cast<int>(ReadInt(value["tool_output_max_chars"], cfg.tool_output_max_chars));
   cfg.status_line = ReadBool(value["status_line"], cfg.status_line);
   cfg.max_turns = static_cast<int>(ReadInt(value["max_turns"], cfg.max_turns));
@@ -122,8 +123,8 @@ Config Config::FromJson(const Json& value) {
     cfg.compaction_threshold = ReadInt(compaction["threshold_tokens"], cfg.compaction_threshold);
     cfg.keep_recent_tokens = ReadInt(compaction["keep_recent_tokens"], cfg.keep_recent_tokens);
   }
-  if (cfg.bash_timeout_s < 1) cfg.bash_timeout_s = 1;
-  if (cfg.bash_timeout_s > 86400) cfg.bash_timeout_s = 86400;
+  if (cfg.cmd_timeout_s < 1) cfg.cmd_timeout_s = 1;
+  if (cfg.cmd_timeout_s > 86400) cfg.cmd_timeout_s = 86400;
   if (cfg.tool_output_max_chars < 1000) cfg.tool_output_max_chars = 1000;
   if (cfg.request_max_retries < 0) cfg.request_max_retries = 0;
   if (cfg.request_max_retries > 20) cfg.request_max_retries = 20;
@@ -158,7 +159,7 @@ Json Config::ToJson() const {
   out["parallel_tool_calls"] = parallel_tool_calls;
   out["keep_reasoning_items"] = keep_reasoning_items;
   out["workdir"] = workdir;
-  out["bash_timeout_s"] = bash_timeout_s;
+  out["cmd_timeout_s"] = cmd_timeout_s;
   out["tool_output_max_chars"] = tool_output_max_chars;
   out["status_line"] = status_line;
   out["max_turns"] = max_turns;
