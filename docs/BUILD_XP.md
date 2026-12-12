@@ -1,0 +1,101 @@
+# Building Feather for Windows XP
+
+Feather targets **Windows XP SP3, 32-bit**, and uses only APIs available there: Win32, GDI+, WinHTTP,
+CryptoAPI, Common Controls v6, Shell and the C++ standard library. No Node.js, Electron, Python or browser is
+required to run it.
+
+## Toolchain
+
+The executable must be built with the **Visual Studio 2017/2019/2022 C++ Windows XP support** toolset
+(`v141_xp`). A normal `v143` build can be used for development on Windows 10/11, but its runtime is not
+guaranteed to load on XP.
+
+Install the toolset from the Visual Studio Installer:
+
+1. **Desktop development with C++**
+2. **Individual components** → **C++ Windows XP Support for VS 2017 (v141) tools** (deprecated but still
+   available in the installer).
+
+Then use the CMake preset:
+
+```powershell
+cmake --preset xp
+cmake --build --preset xp
+```
+
+or explicitly:
+
+```powershell
+cmake -S . -B build-xp -G "Visual Studio 17 2022" -A Win32 -T v141_xp -DFEATHER_XP=ON
+cmake --build build-xp --config Release
+```
+
+The result is `build-xp/Release/Feather.exe`.
+
+The CMake build links the C/C++ runtime statically by default (`FEATHER_STATIC_RUNTIME=ON`), so the target
+machine does not need a Visual C++ redistributable. It also emits `/SUBSYSTEM:WINDOWS,5.01` and embeds the
+manifest from `src/ui/app.manifest` (Common Controls v6 and `asInvoker`).
+
+## Development build
+
+On a modern Windows machine, a normal MSVC build is fine for testing the GUI and the agent loop:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
+cmake --build build --config Release --target feather
+.\build\Release\Feather.exe
+```
+
+Run the offline tests:
+
+```powershell
+cmake --build build --config Release --target feather_tests
+.\build\Release\feather_tests.exe
+```
+
+The test runner needs no network and does not call a real model.
+
+## TLS on Windows XP
+
+Stock Windows XP Schannel supports **TLS 1.0** (and, with some updates, TLS 1.1 is still not reliably
+available). Modern model endpoints require TLS 1.1 or TLS 1.2, so a stock XP machine cannot call
+`https://api.openai.com` or `https://api.anthropic.com` directly.
+
+The practical arrangement is a gateway on the same machine or LAN that accepts HTTP (or an
+XP-supported TLS connection) and forwards to the provider over modern TLS:
+
+- [LiteLLM](https://docs.litellm.ai/) exposes an OpenAI-compatible endpoint. Point Feather at
+  `http://127.0.0.1:4000/v1` and set the provider to **OpenAI Chat Completions** or **OpenAI Responses**,
+  depending on the route you expose.
+- Ollama and vLLM expose OpenAI-compatible local endpoints.
+- A small reverse proxy on a modern machine can terminate HTTPS in both directions and expose an HTTP
+  listener only on the LAN. Never expose that listener to the internet.
+
+Feather still supports HTTPS through WinHTTP, so on a machine with a newer Schannel (Vista or later) or with
+an updated TLS stack, `https://…` API bases work. The code does not pretend to add TLS 1.2 to XP.
+
+## XP runtime notes
+
+- GDI+ is part of Windows XP SP3 (`gdiplus.dll`); WinHTTP 5.1 is present.
+- The manifest requests Common Controls 6, which gives themed standard controls.
+- The process is 32-bit only. XP x64 is not a target.
+- The app stores data in `%APPDATA%\Feather`; set `FEATHER_HOME` to use another folder. On XP this is
+  normally `C:\Documents and Settings\<user>\Application Data\Feather`.
+- Feather uses `GetTickCount`-safe arithmetic and avoids `GetTickCount64`, `SetProcessDPIAware`,
+  `std::filesystem`, `PathCch*` and other Vista+ APIs.
+- The shell tool invokes `cmd.exe /d /s /c` through a temporary `.cmd` file, waits with a timeout, and owns
+  the process tree through a job object, so a stopped turn also stops the command and its children.
+- No sandbox: commands run with the user's permissions. Use a restricted XP account or a VM for work you do
+  not trust.
+
+## Verifying an XP build
+
+On the XP machine:
+
+1. Copy `Feather.exe` and nothing else; the CRT is static.
+2. If GDI+ or WinHTTP is missing, the app reports a startup error (XP SP3 normally has both).
+3. Open **Settings**, choose a local gateway, and set the API base to `http://127.0.0.1:…`.
+4. Use **File → Open Folder…** to pick a working folder.
+5. Send a message such as `Create a hello.txt file and show its contents.` The conversation displays the
+   tool command and output, and the status bar shows context, cost (when the model price is known) and
+   elapsed time.

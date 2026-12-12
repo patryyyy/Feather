@@ -1,0 +1,19 @@
+# Build output
+build/
+build-*/
+out/
+dist/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+.vs/
+CMakeUserPresets.json
+
+# Local data and credentials
+FeatherData/
+*.log
+auth.json
+.transcript.json.tmp

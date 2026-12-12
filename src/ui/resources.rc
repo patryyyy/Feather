@@ -1,0 +1,55 @@
+#include <winres.h>
+#include "resource.h"
+
+IDI_FEATHER ICON "feather.ico"
+
+1 RT_MANIFEST "app.manifest"
+
+IDR_FEATHER_ACCEL ACCELERATORS
+BEGIN
+  "N", ID_NEW_SESSION, VIRTKEY, CONTROL
+  "O", ID_OPEN_FOLDER, VIRTKEY, CONTROL
+  VK_OEM_COMMA, ID_SETTINGS, VIRTKEY, CONTROL
+  "Q", ID_EXIT, VIRTKEY, CONTROL
+  "C", ID_COPY_CONVERSATION, VIRTKEY, CONTROL, SHIFT
+END
+
+IDD_SETTINGS DIALOGEX 0, 0, 360, 332
+STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Feather Settings"
+FONT 8, "Tahoma", 400, 0, 1
+BEGIN
+    GROUPBOX        "Model service", -1, 7, 7, 346, 140
+    LTEXT           "Provider", -1, 15, 24, 78, 9
+    COMBOBOX        IDC_PROVIDER, 100, 21, 150, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Model", -1, 15, 44, 78, 9
+    COMBOBOX        IDC_MODEL, 100, 41, 240, 100, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "API base", -1, 15, 64, 78, 9
+    EDITTEXT        IDC_API_BASE, 100, 61, 240, 14, ES_AUTOHSCROLL
+    LTEXT           "Key env", -1, 15, 84, 78, 9
+    EDITTEXT        IDC_KEY_ENV, 100, 81, 110, 14, ES_AUTOHSCROLL
+    LTEXT           "API key", -1, 15, 104, 78, 9
+    EDITTEXT        IDC_API_KEY, 100, 101, 160, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    PUSHBUTTON      "Clear", IDC_CLEAR_KEY, 267, 100, 40, 16
+    LTEXT           "Saved with DPAPI for this Windows account. Leave blank to keep an existing key.", -1, 100, 120, 240, 18
+
+    GROUPBOX        "Workspace", -1, 7, 152, 346, 48
+    LTEXT           "Folder", -1, 15, 168, 78, 9
+    EDITTEXT        IDC_WORKDIR, 100, 165, 200, 14, ES_AUTOHSCROLL
+    PUSHBUTTON      "Browse...", IDC_BROWSE, 305, 164, 40, 16
+
+    GROUPBOX        "Behavior", -1, 7, 205, 346, 95
+    LTEXT           "Reasoning", -1, 15, 221, 78, 9
+    COMBOBOX        IDC_EFFORT, 100, 218, 100, 80, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT           "Max output", -1, 15, 243, 78, 9
+    EDITTEXT        IDC_MAX_OUTPUT, 100, 240, 60, 14, ES_NUMBER
+    LTEXT           "Timeout (s)", -1, 175, 243, 60, 9
+    EDITTEXT        IDC_TIMEOUT, 240, 240, 50, 14, ES_NUMBER
+    CONTROL         "Stream responses", IDC_STREAM, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 15, 263, 130, 10
+    CONTROL         "Show reasoning", IDC_SHOW_REASONING, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 175, 263, 120, 10
+    CONTROL         "Automatic compaction", IDC_COMPACTION, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 15, 282, 140, 10
+    LTEXT           "Settings apply to this session and to new sessions.", -1, 15, 313, 240, 9
+
+    DEFPUSHBUTTON   "OK", IDOK, 240, 311, 50, 16
+    PUSHBUTTON      "Cancel", IDCANCEL, 296, 311, 50, 16
+END

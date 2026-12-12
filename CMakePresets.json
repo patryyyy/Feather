@@ -1,0 +1,48 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "msvc-x86",
+      "displayName": "MSVC x86 (development)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "Win32",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "FEATHER_XP": "OFF",
+        "FEATHER_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "xp",
+      "displayName": "Windows XP SP3 (v141_xp)",
+      "inherits": "msvc-x86",
+      "toolset": "v141_xp",
+      "binaryDir": "${sourceDir}/build-xp",
+      "cacheVariables": {
+        "FEATHER_XP": "ON",
+        "FEATHER_STATIC_RUNTIME": "ON",
+        "FEATHER_BUILD_TESTS": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "msvc-x86",
+      "configurePreset": "msvc-x86",
+      "configuration": "Release"
+    },
+    {
+      "name": "xp",
+      "configurePreset": "xp",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "msvc-x86",
+      "configurePreset": "msvc-x86",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
