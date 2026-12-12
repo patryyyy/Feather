@@ -1,11 +1,12 @@
 #include "core/http.h"
 
 #include <windows.h>
-#include <winhttp.h>
+#include <wininet.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <ctime>
 #include <sstream>
 
@@ -14,99 +15,124 @@
 namespace feather {
 namespace {
 
-std::string WideToNarrowLocal(const std::wstring& text) { return WideToUtf8(text); }
-
-std::wstring NarrowToWideLocal(const std::string& text) { return Utf8ToWide(text); }
-
-std::wstring WinHttpUserAgent() {
-  return Utf8ToWide(std::string("Feather/") + FEATHER_VERSION);
-}
+std::wstring UserAgent() { return Utf8ToWide(std::string("Feather/") + FEATHER_VERSION); }
 
 struct UrlParts {
   bool secure = false;
   std::wstring host;
   std::wstring path;
-  INTERNET_PORT port = 0;
+  INTERNET_PORT port = 80;
 };
 
 bool CrackUrl(const std::string& url, UrlParts* out, std::string* error) {
-  std::wstring wide = Utf8ToWide(url);
-  URL_COMPONENTS components;
-  std::memset(&components, 0, sizeof(components));
-  components.dwStructSize = sizeof(components);
-  components.dwSchemeLength = static_cast<DWORD>(-1);
-  components.dwHostNameLength = static_cast<DWORD>(-1);
-  components.dwUrlPathLength = static_cast<DWORD>(-1);
-  components.dwExtraInfoLength = static_cast<DWORD>(-1);
-  if (!WinHttpCrackUrl(wide.c_str(), 0, 0, &components)) {
+  std::size_t scheme = url.find("://");
+  if (scheme == std::string::npos) {
     *error = "The API address is not a valid URL.";
     return false;
   }
-  out->secure = components.nScheme == INTERNET_SCHEME_HTTPS;
-  if (components.nScheme != INTERNET_SCHEME_HTTP && components.nScheme != INTERNET_SCHEME_HTTPS) {
+  std::string name = ToLowerAscii(url.substr(0, scheme));
+  if (name != "http" && name != "https") {
     *error = "Only http:// and https:// addresses are supported.";
     return false;
   }
-  out->host.assign(components.lpszHostName, components.dwHostNameLength);
-  out->path.assign(components.lpszUrlPath, components.dwUrlPathLength);
-  if (components.dwExtraInfoLength) {
-    out->path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-  }
+  out->secure = name == "https";
+  std::size_t start = scheme + 3;
+  std::size_t slash = url.find('/', start);
+  std::string authority = slash == std::string::npos ? url.substr(start) : url.substr(start, slash - start);
+  out->path = slash == std::string::npos ? std::wstring(L"/") : Utf8ToWide(url.substr(slash));
   if (out->path.empty()) out->path = L"/";
-  out->port = components.nPort;
+
+  std::string host = authority;
+  std::string port_text;
+  if (!authority.empty() && authority[0] == '[') {
+    std::size_t bracket = authority.find(']');
+    if (bracket == std::string::npos) {
+      *error = "The API address has an invalid host.";
+      return false;
+    }
+    host = authority.substr(0, bracket + 1);
+    if (bracket + 1 < authority.size() && authority[bracket + 1] == ':') port_text = authority.substr(bracket + 2);
+  } else {
+    std::size_t colon = authority.rfind(':');
+    if (colon != std::string::npos) {
+      host = authority.substr(0, colon);
+      port_text = authority.substr(colon + 1);
+    }
+  }
+  if (host.empty()) {
+    *error = "The API address has no host.";
+    return false;
+  }
+  out->host = Utf8ToWide(host);
+  out->port = static_cast<INTERNET_PORT>(out->secure ? 443 : 80);
+  if (!port_text.empty()) {
+    char* end = nullptr;
+    long value = std::strtol(port_text.c_str(), &end, 10);
+    if (!end || *end != '\0' || value < 1 || value > 65535) {
+      *error = "The API address has an invalid port.";
+      return false;
+    }
+    out->port = static_cast<INTERNET_PORT>(value);
+  }
   return true;
 }
 
-double ParseRetryAfter(const std::wstring& value) {
-  if (value.empty()) return -1.0;
-  try {
-    return std::stod(WideToUtf8(value));
-  } catch (...) {
-    return -1.0;
-  }
+bool IsLoopback(const std::wstring& host) {
+  return host == L"127.0.0.1" || host == L"localhost" || host == L"::1" || host == L"[::1]";
 }
 
-void AddHeader(HINTERNET request, const std::string& name, const std::string& value) {
+void SetTimeout(HINTERNET handle, DWORD option, int milliseconds) {
+  InternetSetOptionW(handle, option, &milliseconds, sizeof(milliseconds));
+}
+
+bool AddRequestHeader(HINTERNET request, const std::string& name, const std::string& value) {
   std::wstring line = Utf8ToWide(name + ": " + value + "\r\n");
-  WinHttpAddRequestHeaders(request, line.c_str(), static_cast<DWORD>(-1),
-                           WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+  return HttpAddRequestHeadersW(request, line.c_str(), static_cast<DWORD>(-1),
+                                HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE) != FALSE;
 }
 
-std::string QueryHeader(HINTERNET request, DWORD query) {
+std::string QueryHeaderText(HINTERNET request, DWORD query) {
   DWORD size = 0;
-  WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size,
-                      WINHTTP_NO_HEADER_INDEX);
+  HttpQueryInfoW(request, query, nullptr, &size, nullptr);
   if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) return std::string();
   std::wstring buffer(size / sizeof(wchar_t) + 1, L'\0');
-  if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, &buffer[0], &size, WINHTTP_NO_HEADER_INDEX)) {
-    return std::string();
-  }
+  if (!HttpQueryInfoW(request, query, &buffer[0], &size, nullptr)) return std::string();
   buffer.resize(size / sizeof(wchar_t));
   return WideToUtf8(buffer);
 }
 
-std::string ReadErrorBody(HINTERNET request, std::atomic<bool>* cancel, int idle_timeout_ms) {
-  std::string body;
-  char buffer[8192];
-  DWORD idle_start = GetTickCount();
-  while (true) {
-    if (cancel && cancel->load()) return body;
-    DWORD read = 0;
-    BOOL ok = WinHttpReadData(request, buffer, sizeof(buffer), &read);
-    if (!ok) {
-      DWORD error = GetLastError();
-      if (error == ERROR_WINHTTP_TIMEOUT) {
-        if (GetTickCount() - idle_start > static_cast<DWORD>(idle_timeout_ms)) break;
-        continue;
-      }
-      break;
+double ParseRetryAfter(HINTERNET request) {
+  std::string headers = QueryHeaderText(request, HTTP_QUERY_RAW_HEADERS_CRLF);
+  std::size_t at = 0;
+  while (at < headers.size()) {
+    std::size_t end = headers.find("\r\n", at);
+    std::string line = end == std::string::npos ? headers.substr(at) : headers.substr(at, end - at);
+    std::string lower = ToLowerAscii(line);
+    if (lower.find("retry-after:") == 0) {
+      std::string value = Trim(line.substr(std::strlen("retry-after:")));
+      char* stop = nullptr;
+      double seconds = std::strtod(value.c_str(), &stop);
+      if (stop && stop != value.c_str() && seconds >= 0) return seconds;
+      return -1.0;
     }
-    if (read == 0) break;
-    idle_start = GetTickCount();
-    body.append(buffer, read);
-    if (body.size() > 64 * 1024 * 1024) break;
+    if (end == std::string::npos) break;
+    at = end + 2;
   }
-  return body;
+  return -1.0;
+}
+
+std::string TransportError(unsigned long code, const UrlParts& parts) {
+  // ERROR_INTERNET_SECURE_FAILURE (12175) is not in the Windows 7.1A headers used for the XP build.
+  const unsigned long secure_failure = 12175;
+  std::string message = Win32ErrorMessage(code);
+  if (parts.secure && (code == secure_failure || code == ERROR_INTERNET_INVALID_CA ||
+                       code == ERROR_INTERNET_SECURITY_CHANNEL_ERROR)) {
+    message = "the HTTPS handshake with " + WideToUtf8(parts.host) + " failed (" + message + ")";
+    message +=
+        ". A machine can only negotiate the TLS versions its Schannel supports, and Windows XP stops at TLS 1.0; "
+        "point the provider at a local gateway over http://, or at an endpoint that still accepts TLS 1.0.";
+  }
+  return message;
 }
 
 }  // namespace
@@ -189,79 +215,68 @@ HttpResult HttpClient::PostJson(const std::string& url, const std::vector<HttpHe
   UrlParts parts;
   if (!CrackUrl(url, &parts, &result.error)) return result;
 
-  HINTERNET session = WinHttpOpen(WinHttpUserAgent().c_str(),
-                                  (parts.host == L"127.0.0.1" || parts.host == L"localhost" || parts.host == L"::1")
-                                      ? WINHTTP_ACCESS_TYPE_NO_PROXY
-                                      : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  HINTERNET session = InternetOpenW(UserAgent().c_str(),
+                                    IsLoopback(parts.host) ? INTERNET_OPEN_TYPE_DIRECT : INTERNET_OPEN_TYPE_PRECONFIG,
+                                    nullptr, nullptr, 0);
   if (!session) {
     result.network_error = true;
     result.error = Win32ErrorMessage(GetLastError());
     return result;
   }
-  WinHttpSetTimeouts(session, 15000, 15000, 60000, 5000);
+  SetTimeout(session, INTERNET_OPTION_CONNECT_TIMEOUT, 15000);
+  SetTimeout(session, INTERNET_OPTION_SEND_TIMEOUT, 60000);
+  SetTimeout(session, INTERNET_OPTION_RECEIVE_TIMEOUT, 5000);
 
-  HINTERNET connection = WinHttpConnect(session, parts.host.c_str(), parts.port, 0);
+  HINTERNET connection =
+      InternetConnectW(session, parts.host.c_str(), parts.port, nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0);
   if (!connection) {
+    unsigned long code = GetLastError();
     result.network_error = true;
-    result.error = Win32ErrorMessage(GetLastError());
-    WinHttpCloseHandle(session);
+    result.error = TransportError(code, parts);
+    InternetCloseHandle(session);
     return result;
   }
 
-  DWORD flags = parts.secure ? WINHTTP_FLAG_SECURE : 0;
-  HINTERNET request = WinHttpOpenRequest(connection, L"POST", parts.path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  DWORD flags = INTERNET_FLAG_NO_UI | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_PRAGMA_NOCACHE |
+                INTERNET_FLAG_RELOAD | INTERNET_FLAG_KEEP_CONNECTION;
+  if (parts.secure) flags |= INTERNET_FLAG_SECURE;
+  const wchar_t* accept_types[] = {stream ? L"text/event-stream" : L"application/json", nullptr};
+  HINTERNET request = HttpOpenRequestW(connection, L"POST", parts.path.c_str(), nullptr, nullptr, accept_types, flags,
+                                       0);
   if (!request) {
+    unsigned long code = GetLastError();
     result.network_error = true;
-    result.error = Win32ErrorMessage(GetLastError());
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
+    result.error = TransportError(code, parts);
+    InternetCloseHandle(connection);
+    InternetCloseHandle(session);
     return result;
   }
 
-  AddHeader(request, "Content-Type", "application/json");
-  AddHeader(request, "Accept", stream ? "text/event-stream" : "application/json");
-  AddHeader(request, "Accept-Encoding", "identity");
-  AddHeader(request, "Connection", "keep-alive");
-  for (const auto& header : headers) AddHeader(request, header.name, header.value);
+  AddRequestHeader(request, "Content-Type", "application/json");
+  AddRequestHeader(request, "Accept", stream ? "text/event-stream" : "application/json");
+  AddRequestHeader(request, "Accept-Encoding", "identity");
+  AddRequestHeader(request, "Connection", "keep-alive");
+  for (const auto& header : headers) AddRequestHeader(request, header.name, header.value);
 
-  BOOL sent = WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                                 const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
-                                 static_cast<DWORD>(body.size()), 0);
+  BOOL sent = HttpSendRequestW(request, nullptr, 0, const_cast<char*>(body.data()),
+                               static_cast<DWORD>(body.size()));
   if (!sent) {
+    unsigned long code = GetLastError();
     result.network_error = true;
-    result.error = Win32ErrorMessage(GetLastError());
-    WinHttpCloseHandle(request);
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return result;
-  }
-  if (!WinHttpReceiveResponse(request, nullptr)) {
-    result.network_error = true;
-    result.error = Win32ErrorMessage(GetLastError());
-    WinHttpCloseHandle(request);
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
+    result.error = TransportError(code, parts);
+    InternetCloseHandle(request);
+    InternetCloseHandle(connection);
+    InternetCloseHandle(session);
     return result;
   }
 
   DWORD status_size = sizeof(result.status);
-  WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                      WINHTTP_HEADER_NAME_BY_INDEX, &result.status, &status_size, WINHTTP_NO_HEADER_INDEX);
-  result.content_type = QueryHeader(request, WINHTTP_QUERY_CONTENT_TYPE);
-  std::wstring retry_raw = Utf8ToWide(QueryHeader(request, WINHTTP_QUERY_RETRY_AFTER));
-  if (!retry_raw.empty()) {
-    result.retry_after = ParseRetryAfter(retry_raw);
+  if (!HttpQueryInfoW(request, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &result.status, &status_size,
+                      nullptr)) {
+    result.status = 0;
   }
-
-  if (result.status != 200) {
-    result.body = ReadErrorBody(request, cancel, idle_timeout_ms);
-    WinHttpCloseHandle(request);
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return result;
-  }
+  result.content_type = QueryHeaderText(request, HTTP_QUERY_CONTENT_TYPE);
+  result.retry_after = ParseRetryAfter(request);
 
   SseParser parser;
   char buffer[16384];
@@ -275,10 +290,10 @@ HttpResult HttpClient::PostJson(const std::string& url, const std::vector<HttpHe
       break;
     }
     DWORD read = 0;
-    BOOL ok = WinHttpReadData(request, buffer, sizeof(buffer), &read);
+    BOOL ok = InternetReadFile(request, buffer, sizeof(buffer), &read);
     if (!ok) {
       DWORD error = GetLastError();
-      if (error == ERROR_WINHTTP_TIMEOUT) {
+      if (error == ERROR_INTERNET_TIMEOUT) {
         if (GetTickCount() - idle_start > static_cast<DWORD>(idle_timeout_ms)) {
           result.network_error = true;
           result.error = "the service sent no data for " + std::to_string(idle_timeout_ms / 1000) + " seconds";
@@ -292,14 +307,19 @@ HttpResult HttpClient::PostJson(const std::string& url, const std::vector<HttpHe
         break;
       }
       result.network_error = true;
-      result.error = Win32ErrorMessage(error);
+      result.error = TransportError(error, parts);
       break;
     }
     if (read == 0) break;
     idle_start = GetTickCount();
-    if (stream) {
-      bool keep_going = parser.Feed(buffer, read, on_sse);
-      if (!keep_going) {
+    if (result.status != 200) {
+      result.body.append(buffer, read);
+      if (result.body.size() > 128 * 1024 * 1024) {
+        result.error = "the response is too large";
+        break;
+      }
+    } else if (stream) {
+      if (!parser.Feed(buffer, read, on_sse)) {
         stream_failure = true;
         break;
       }
@@ -311,12 +331,12 @@ HttpResult HttpClient::PostJson(const std::string& url, const std::vector<HttpHe
       }
     }
   }
-  if (stream && !stream_failure && !result.cancelled && result.error.empty()) {
+  if (stream && result.status == 200 && !stream_failure && !result.cancelled && result.error.empty()) {
     parser.Flush(on_sse);
   }
-  WinHttpCloseHandle(request);
-  WinHttpCloseHandle(connection);
-  WinHttpCloseHandle(session);
+  InternetCloseHandle(request);
+  InternetCloseHandle(connection);
+  InternetCloseHandle(session);
   return result;
 }
 

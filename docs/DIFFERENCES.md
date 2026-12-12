@@ -23,8 +23,9 @@ the model owns, and a meter. It is not a line-by-line port of the Python and Jav
   keep their `bash` calls; only new calls use `cmd`.
 - **GUI.** Electron and `freehand web` are replaced by a single Win32 window with a GDI+-painted
   conversation. There is no local HTTP server, HTML, JavaScript or browser.
-- **Proxy/TLS.** WinHTTP is used directly. Stock XP Schannel cannot speak TLS 1.2; a local gateway over HTTP
-  is the supported way to reach modern APIs. See `BUILD_XP.md`.
+- **Proxy/TLS.** WinINet is used directly, so the executable imports only `wininet.dll`, which every Windows
+  install has; `winhttp.dll` is not needed. `https://` works through the system Schannel, which on XP stops at
+  TLS 1.0, so a local gateway over HTTP remains the supported way to reach modern APIs. See `BUILD_XP.md`.
 - **Credentials.** A key can be encrypted with DPAPI, in addition to `api_key_env`.
 - **Settings.** A native General / Models / Workspaces window replaces the single-provider dialog. Any number
   of providers and models can be registered, each model with a context window and reasoning levels; the

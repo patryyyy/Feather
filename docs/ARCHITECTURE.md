@@ -14,7 +14,7 @@ src/
     config.*      resolved session settings, JSON persistence, DPAPI credential store
     session.*     one session directory, transcript, metadata, journal
     pricing.*     built-in model prices and cost arithmetic
-    http.*        WinHTTP transport and SSE framing
+    http.*        WinINet transport (http and https) and SSE framing
     providers.*   Responses, Chat Completions, Anthropic Messages
     shell.*       hidden cmd.exe process + job object + timeout
     agent.*       the ReAct loop, transcript adoption, retry policy, meter

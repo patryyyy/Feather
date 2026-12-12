@@ -39,8 +39,9 @@ class SseParser {
   bool has_data_ = false;
 };
 
-// WinHTTP transport. It streams response bytes through SseParser while the model reply
-// is arriving, so the GUI can show text as it is generated.
+// WinINet transport (http and https). It streams response bytes through SseParser while the model reply
+// is arriving, so the GUI can show text as it is generated. WinINet is used instead of WinHTTP because it
+// is present on every Windows XP install; https goes through the Schannel version the system provides.
 class HttpClient {
  public:
   HttpResult PostJson(const std::string& url, const std::vector<HttpHeader>& headers, const std::string& body,

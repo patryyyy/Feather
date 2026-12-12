@@ -1,6 +1,6 @@
 # Building Feather for Windows XP
 
-Feather targets **Windows XP SP3, 32-bit**, and uses only APIs available there: Win32, GDI+, WinHTTP,
+Feather targets **Windows XP SP3, 32-bit**, and uses only APIs available there: Win32, GDI+, WinINet,
 CryptoAPI, Common Controls v6, Shell and the C++ standard library. No Node.js, Electron, Python or browser is
 required to run it.
 
@@ -57,9 +57,9 @@ The test runner needs no network and does not call a real model.
 
 ## TLS on Windows XP
 
-Stock Windows XP Schannel supports **TLS 1.0** (and, with some updates, TLS 1.1 is still not reliably
-available). Modern model endpoints require TLS 1.1 or TLS 1.2, so a stock XP machine cannot call
-`https://api.openai.com` or `https://api.anthropic.com` directly.
+Feather talks to the model over WinINet, so both `http://` and `https://` API bases are supported; there is no
+`winhttp.dll` dependency. `https` is negotiated by the system Schannel, and **the reachable TLS versions are the
+ones the operating system supports**: a stock Windows XP SP3 machine stops at **TLS 1.0**.
 
 The practical arrangement is a gateway on the same machine or LAN that accepts HTTP (or an
 XP-supported TLS connection) and forwards to the provider over modern TLS:
@@ -71,12 +71,13 @@ XP-supported TLS connection) and forwards to the provider over modern TLS:
 - A small reverse proxy on a modern machine can terminate HTTPS in both directions and expose an HTTP
   listener only on the LAN. Never expose that listener to the internet.
 
-Feather still supports HTTPS through WinHTTP, so on a machine with a newer Schannel (Vista or later) or with
-an updated TLS stack, `https://…` API bases work. The code does not pretend to add TLS 1.2 to XP.
+Feather is not able to add TLS 1.2 to XP; it uses whatever Schannel offers. On Vista or later the same binary
+negotiates TLS 1.2, so `https://…` API bases work there directly. If the handshake fails, Feather reports it as
+an HTTPS handshake error and says so, instead of a generic network failure.
 
 ## XP runtime notes
 
-- GDI+ is part of Windows XP SP3 (`gdiplus.dll`); WinHTTP 5.1 is present.
+- GDI+ is part of Windows XP SP3 (`gdiplus.dll`); WinINet (`wininet.dll`) is part of Windows itself.
 - The manifest requests Common Controls 6, which gives themed standard controls.
 - The process is 32-bit only. XP x64 is not a target.
 - The app stores data in `%APPDATA%\Feather`; set `FEATHER_HOME` to use another folder. On XP this is
@@ -93,7 +94,7 @@ an updated TLS stack, `https://…` API bases work. The code does not pretend to
 On the XP machine:
 
 1. Copy `Feather.exe` and nothing else; the CRT is static.
-2. If GDI+ or WinHTTP is missing, the app reports a startup error (XP SP3 normally has both).
+2. If GDI+ is missing the app reports a startup error; `wininet.dll` is part of XP itself.
 3. Open **Settings → Models**, add a provider with a local HTTP gateway and a model with a context window and
    reasoning levels.
 4. Open **Settings → Workspaces**, add the folder Feather should work in.

@@ -70,7 +70,7 @@ target_link_libraries(feather PRIVATE
   shlwapi
   uxtheme
   version
-  winhttp
+  wininet
 )
 
 if(MSVC AND FEATHER_STATIC_RUNTIME)
@@ -89,7 +89,7 @@ endif()
 
 if(FEATHER_BUILD_TESTS)
   add_executable(feather_tests tests/test_main.cpp)
-  target_link_libraries(feather_tests PRIVATE feather_core winhttp crypt32 shell32 ole32)
+  target_link_libraries(feather_tests PRIVATE feather_core wininet crypt32 shell32 ole32)
   if(MSVC AND FEATHER_STATIC_RUNTIME)
     set_property(TARGET feather_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()

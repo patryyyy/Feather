@@ -34,5 +34,5 @@ follow the upstream design so that sessions remain understandable to someone fam
 
 ## Runtime dependencies
 
-Feather links only libraries that ship with Windows XP and the Visual C++ runtime: Win32, GDI+, WinHTTP,
+Feather links only libraries that ship with Windows XP and the Visual C++ runtime: Win32, GDI+, WinINet,
 CryptoAPI, Common Controls, Shell, COM and the C++ standard library. No third-party source is vendored.
