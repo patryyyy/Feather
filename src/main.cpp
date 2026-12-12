@@ -1,6 +1,10 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <objidl.h>
+// The Windows 7.1A GDI+ headers call unqualified min/max, which NOMINMAX removes from windows.h.
+#include <algorithm>
+using std::max;
+using std::min;
 #include <gdiplus.h>
 #include <objbase.h>
 

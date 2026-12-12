@@ -22,8 +22,12 @@ add_compile_definitions(
 )
 
 if(MSVC)
-  add_compile_options(/W4 /permissive- /Zc:__cplusplus /utf-8)
+  add_compile_options(/W4 /Zc:__cplusplus /utf-8)
   add_compile_options(/wd4996)
+  # The Windows 7.1A headers shipped for XP predate /permissive-, and objbase.h does not parse under it.
+  if(NOT FEATHER_XP)
+    add_compile_options(/permissive-)
+  endif()
 endif()
 
 add_library(feather_core STATIC
