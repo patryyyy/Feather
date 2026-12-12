@@ -74,7 +74,7 @@ tool calls; the markup is kept out of the transcript.
 | --- | --- |
 | `name` | The model ID sent to the API. |
 | `context_window` | Shown by the context meter and used to estimate compaction. |
-| `reasoning_levels` | The values offered by the effort menu, e.g. `off`, `low`, `high`, `max`. The selected value is sent to the provider as `reasoning_effort` (Anthropic maps `off` to disabled thinking). |
+| `reasoning_levels` | The values offered by the effort menu, e.g. `off`, `low`, `high`, `max`. The selected value is sent to the provider as `reasoning_effort`; Chat maps `off` to `none` for compatibility, and Anthropic turns thinking off. |
 
 The effort menu is repopulated from the selected model. A value is stored in the session's `config.json` as
 `reasoning_effort`, so sessions keep their choice when reopened.
