@@ -1,143 +1,154 @@
 # Configuration
 
-The global file is `%APPDATA%\Feather\config.json` (or `$FEATHER_HOME/config.json`). It seeds new sessions;
-each session also has its own `config.json`, which the Settings dialog edits. Keys not listed here are
-ignored so that a config written by a newer Feather does not break an older one.
+Feather keeps the provider/model registry in `%APPDATA%\Feather\settings.json` (or
+`$FEATHER_HOME/settings.json`). The **Settings** window edits this file through three pages:
+
+- **General** — reasoning visibility, streaming, automatic compaction, shell timeout.
+- **Models** — providers and their models. A provider has a name, API protocol, Base URL, API key and optional
+  key environment variable. A model has a name, context window and reasoning levels.
+- **Workspaces** — the folders that group sessions.
+
+API keys are **not** in `settings.json`. They are encrypted with DPAPI for the current Windows account and
+stored per provider in `auth.json`. The Models page shows the saved key in a password field; leaving it
+blank removes it, and **Clear** empties the editor.
+
+## settings.json
 
 ```json
 {
-  "model": "gpt-6-astra",
-  "provider": "openai-responses",
-  "api_base": "https://api.openai.com/v1",
-  "api_key_env": "OPENAI_API_KEY",
-  "auth": "auto",
-  "stream": true,
-  "prompt_cache_key": true,
-  "reasoning_effort": "high",
-  "reasoning_summary": "",
-  "service_tier": "",
-  "max_output_tokens": 0,
-  "parallel_tool_calls": true,
-  "keep_reasoning_items": true,
-  "workdir": "C:\\work",
-  "bash_timeout_s": 120,
-  "tool_output_max_chars": 40000,
-  "status_line": true,
-  "max_turns": 1000,
-  "max_cost_usd": 0,
-  "context_window": 0,
-  "stream_idle_timeout_ms": 300000,
-  "request_max_retries": 3,
-  "stream_max_retries": 3,
-  "unbounded_connection_retries": true,
-  "send_reasoning": "auto",
-  "show_reasoning": true,
-  "compaction": {
-    "enabled": false,
-    "threshold_tokens": 0,
-    "keep_recent_tokens": 8000
+  "version": 2,
+  "providers": [
+    {
+      "id": "p-1",
+      "name": "Local gateway",
+      "protocol": "openai-chat",
+      "base_url": "http://127.0.0.1:4000/v1",
+      "api_key_env": "GATEWAY_API_KEY",
+      "models": [
+        {
+          "id": "m-1",
+          "name": "model-name",
+          "context_window": 128000,
+          "reasoning_levels": ["off", "low", "medium", "high"]
+        }
+      ]
+    }
+  ],
+  "workspaces": [
+    { "id": "w-1", "name": "Demo project", "path": "C:\\work\\demo" }
+  ],
+  "selected_workspace": "w-1",
+  "general": {
+    "show_reasoning": true,
+    "stream": true,
+    "compaction": false,
+    "bash_timeout_s": 120,
+    "stream_idle_timeout_ms": 300000
   }
 }
 ```
 
-## Model service
+IDs are generated once and referenced by sessions. Renaming a provider or model in Settings updates the
+display; existing sessions keep working through the IDs. Do not reuse an ID for a different provider or
+workspace.
+
+### Providers
 
 | Key | Meaning |
 | --- | --- |
-| `model` | Model name sent to the API. A gateway prefix is allowed (`gw-gpt-6-astra`, `deepseek/deepseek-reasoner`). |
-| `provider` | `openai-responses` (default), `openai-chat`, or `anthropic`. Fixed for the life of a session. |
-| `api_base` | Base URL. Responses appends `/responses`, Chat appends `/chat/completions`, Anthropic appends `/v1/messages`. |
-| `api_key_env` | Environment variable holding the key. Ignored when a key is saved in the credential store. |
-| `auth` | `auto`, `api_key`, `none`, `chatgpt`, `google`. Feather implements `auto`/`api_key`/`none` through a saved key or `api_key_env`; `chatgpt`/`google` are accepted for config compatibility but need an external token helper. |
-| `stream` | Stream Responses/Chat replies as SSE. Anthropic always streams in Feather. |
-| `prompt_cache_key` | Send the session ID as `prompt_cache_key` and the `session_id` header. |
-| `reasoning_effort` | `none`, `low`, `medium`, `high`, `xhigh`. Provider-specific translation is intentionally small. |
-| `reasoning_summary` | Responses: `auto`/`concise`/`detailed`; Anthropic: enables thinking summaries. |
-| `service_tier` | Responses: passed through unchanged when non-empty. |
-| `max_output_tokens` | Per-call cap. `0` means no cap (Anthropic uses 64k). |
-| `parallel_tool_calls` | Responses/Anthropic parallel tool-call choice. |
-| `keep_reasoning_items` | Keep encrypted reasoning (Responses) or thinking blocks (Anthropic) in the transcript. |
-| `send_reasoning` | Chat: `auto`/`true`/`false`. Feather sends vendor reasoning fields when they are present. |
+| `name` | Label in the model selector and the conversation header. |
+| `protocol` | `openai-chat` (Chat Completions), `openai-responses` (Responses), or `anthropic` (Messages). |
+| `base_url` | Base URL. Chat appends `/chat/completions`, Responses appends `/responses`, Anthropic appends `/v1/messages` (or `/messages` when the base already ends in `/v1`). |
+| `api_key_env` | Optional environment variable used when no saved key exists. |
+| `models` | Ordered list shown in the model selector. |
 
-### Credentials
+The model selector beside the composer lists every model as **Provider / model**. Changing it updates the
+session's protocol, Base URL, context window and reasoning levels. Changing protocol on a conversation that
+already has messages starts a new session, because the three APIs store different transcript formats.
+Chat endpoints that return DeepSeek-style DSML tool calls as text are recognised and converted to normal
+tool calls; the markup is kept out of the transcript.
 
-The Settings dialog saves a key encrypted with **DPAPI for the current Windows account** in
-`%APPDATA%\Feather\auth.json` (scheme `dpapi-user`). It is never written to the transcript, journal or a
-log. `Clear` deletes the file. If no saved key exists, `api_key_env` is read from the environment.
+### Models
 
-### Examples
+| Key | Meaning |
+| --- | --- |
+| `name` | The model ID sent to the API. |
+| `context_window` | Shown by the context meter and used to estimate compaction. |
+| `reasoning_levels` | The values offered by the effort menu, e.g. `off`, `low`, `high`, `max`. The selected value is sent to the provider as `reasoning_effort` (Anthropic maps `off` to disabled thinking). |
 
-Local LiteLLM / Ollama gateway over HTTP:
+The effort menu is repopulated from the selected model. A value is stored in the session's `config.json` as
+`reasoning_effort`, so sessions keep their choice when reopened.
+
+### Workspaces and sessions
+
+A workspace is a folder. The left sidebar is a tree: each workspace is a root, and its sessions are
+children. **New session** uses the active workspace. Selecting a workspace root opens its most recent
+session, or creates one if it has none. Sessions whose workspace was removed are grouped under **Other**;
+their files are untouched.
+
+Adding a workspace uses the system folder picker. Removing one only removes it from the registry; it never
+deletes the folder, its sessions or its logs.
+
+## Per-session files
+
+Each session still owns `sessions/<id>/config.json` and `transcript.json`. That config is a resolved
+snapshot plus references:
 
 ```json
 {
+  "provider_id": "p-1",
+  "model_id": "m-1",
+  "workspace_id": "w-1",
   "provider": "openai-chat",
   "api_base": "http://127.0.0.1:4000/v1",
-  "model": "local-model",
-  "api_key_env": "LITELLM_MASTER_KEY"
+  "model": "model-name",
+  "context_window": 128000,
+  "reasoning_levels": ["off", "low", "medium", "high"],
+  "reasoning_effort": "high",
+  "workdir": "C:\\work\\demo",
+  ...
 }
 ```
 
-Anthropic direct:
+Editing it with the model's shell tool is allowed, but the normal path is the model selector, effort menu
+and Settings. The transcript format remains the provider-native format documented in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
-```json
-{
-  "provider": "anthropic",
-  "api_base": "https://api.anthropic.com",
-  "model": "claude-opus-5-5",
-  "api_key_env": "ANTHROPIC_API_KEY"
-}
-```
-
-OpenAI-compatible Chat provider with a gateway that reports usage in `usage.cost`:
-
-```json
-{
-  "provider": "openai-chat",
-  "api_base": "https://openrouter.ai/api/v1",
-  "model": "anthropic/claude-sonnet-5-5",
-  "api_key_env": "OPENROUTER_API_KEY"
-}
-```
-
-## Execution and context
+## General settings
 
 | Key | Meaning |
 | --- | --- |
-| `workdir` | Working folder for the shell and relative paths. Empty means a persistent folder under `%APPDATA%\Feather\workspaces\<session>`. |
-| `bash_timeout_s` | Default command timeout, 1–86400. A tool call may pass `timeout_s`. |
-| `tool_output_max_chars` | A longer result is truncated in the middle; the full text stays in `log/outputs`. |
-| `status_line` | Append the turn/context/tokens/cost/elapsed note after each turn. |
-| `max_turns` | Loop iterations per user message. |
-| `max_cost_usd` | Stop the loop when the accumulated known cost reaches this. `0` disables it. |
-| `context_window` | Display-only window size; used for the `context N / W` status and compaction threshold. |
-| `stream_idle_timeout_ms` | Reconnect if no reply data arrives for this long (keep-alive pings do not count as data). |
-| `request_max_retries` / `stream_max_retries` | Retry counts for HTTP requests and stream reconnects. |
-| `unbounded_connection_retries` | Keep waiting for a lost network (bounded stream retries still apply). |
-| `show_reasoning` | UI preference: show reasoning/thinking blocks. |
+| `show_reasoning` | Show reasoning/thinking blocks in the conversation. |
+| `stream` | Use streaming SSE. Anthropic always streams in Feather. |
+| `compaction` | Opt-in automatic compaction near the limit. |
+| `bash_timeout_s` | Default command timeout. |
+| `stream_idle_timeout_ms` | Reconnect when no reply data arrives for this long. |
 
-## Compaction
+Advanced session keys (`max_output_tokens`, `max_turns`, `max_cost_usd`, `request_max_retries`,
+`tool_output_max_chars`, `keep_reasoning_items`, `service_tier`, …) retain their defaults unless edited in a
+session's `config.json`. See the resolved example above and the earlier FreeHand config documentation.
 
-Off by default, matching FreeHand. Turn it on in Settings or with:
+## Credentials
 
-```json
-"compaction": { "enabled": true, "threshold_tokens": 120000, "keep_recent_tokens": 12000 }
-```
+- Saved key: DPAPI, per provider, in `auth.json`:
 
-The threshold is used when positive; otherwise 90% of `context_window`, otherwise 100000. Feather also
-attempts a last-resort compaction when the API reports that the context no longer fits. A summary replaces
-the earlier items with one user message and keeps the most recent items; the original transcript is
-archived under `log/compaction-*.json`.
+  ```json
+  { "scheme": "dpapi-user", "keys": { "p-1": "<base64 DPAPI blob>" } }
+  ```
 
-## Pricing
+- No saved key: the process environment variable named by `api_key_env`.
+- No key at all: no `Authorization` header (useful for a local gateway). Anthropic requires one and reports
+  a 401 otherwise.
+- Clearing a provider removes its key; removing a provider removes its key at the next Settings save.
 
-`pricing.cpp` contains standard per-million-token prices for the current model families, including cached
-input and cache-write rates and long-context tiers. Unknown model names show `cost unknown`. A gateway can
-report its own cost (`usage.cost` for Chat, `usage.cost_usd` for Responses) and Feather uses it when there
-is no built-in price.
+## Migration from Feather 0.1
 
-## Data and privacy
+If `settings.json` is absent but the old single-provider `config.json` exists, Feather creates one
+provider and one workspace from it, links the legacy credential to that provider, and leaves the old files
+in place. The first session loaded is matched to the migrated provider/model by protocol and Base URL and
+gets the new IDs written to its session config.
 
-No telemetry. Feather talks only to `api_base` (and whatever the model's commands talk to). Crash
-transcripts, credentials and logs stay in the data folder. `log/journal.jsonl` records the commands the
-model ran and their output paths; treat it as sensitive if the task handled secrets.
+## TLS on Windows XP
+
+Stock XP Schannel supports TLS 1.0. Modern provider endpoints need TLS 1.2, so use a local gateway over HTTP
+(or an updated TLS stack). See [BUILD_XP.md](BUILD_XP.md#tls-on-windows-xp).

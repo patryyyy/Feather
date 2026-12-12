@@ -45,6 +45,7 @@ std::wstring SessionDir(const std::string& id) {
 }
 
 std::wstring ConfigPath() { return DataFilePath("config.json"); }
+std::wstring SettingsPath() { return DataFilePath("settings.json"); }
 std::wstring AuthPath() { return DataFilePath("auth.json"); }
 
 std::wstring WorkspacesDir() {

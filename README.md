@@ -12,7 +12,7 @@ that has no Node.js, Electron or modern browser.
 Feather.exe  ── one agent loop ──▶  model API (Responses / Chat Completions / Messages)
      │                 │
      │                 └── cmd.exe (the "bash" tool) + transcript.json the model can edit
-     └── native Win32 window: sessions, conversation, composer, meter, settings
+     └── native Win32 window: workspaces, sessions, conversation, composer, meter, settings
 ```
 
 ![Feather running on Windows](docs/assets/feather-window.png)
@@ -24,21 +24,25 @@ Feather.exe  ── one agent loop ──▶  model API (Responses / Chat Comple
   the same transcript format and tool name. The command may set `timeout_s`.
 - **Editable context.** `transcript.json` is written after every turn. If the model edits it, Feather adopts the
   edit before the next call, with a last-good copy for recovery.
-- **Providers.** OpenAI Responses API (default), OpenAI-compatible Chat Completions, and Anthropic Messages, all
-  streamed over HTTPS (or HTTP for a local gateway).
-- **A meter.** Context tokens, cache hits, cost, elapsed time and turn number, using a built-in price table with an
-  override in `config.json`.
-- **Native GUI.** Sessions, streaming text, reasoning display, tool activity, stop, model/settings dialog, project
-  folder picker, encrypted credential storage, and a Windows XP visual style.
-- **Offline tests.** JSON, SSE, pricing and path handling run without any network access.
+- **Providers and models.** Add any number of providers (OpenAI Chat Completions, OpenAI Responses or Anthropic
+  Messages) and any number of models per provider. Each model has its own context window and reasoning levels.
+  The composer has a model selector and a reasoning-effort selector.
+- **Workspaces.** The left sidebar is a workspace tree; each workspace groups its sessions and provides the shell's
+  working folder. Workspaces are added or removed in Settings without deleting files.
+- **A meter.** Context tokens, cache hits, cost, elapsed time and turn number, using a built-in price table.
+- **Native GUI.** Streaming text, reasoning display, tool activity, stop, encrypted per-provider credentials, and a
+  Windows XP visual style.
+- **Offline tests.** JSON, SSE, pricing, sessions, settings, DPAPI credentials and the shell run without a model.
 
 ## Quick start
 
 1. Build with the Visual Studio XP toolset as described in [docs/BUILD_XP.md](docs/BUILD_XP.md).
-2. Run `Feather.exe`. On first launch it creates `%APPDATA%\Feather`.
-3. Open **Settings** (`Ctrl+,`), choose a provider, model, API base and working folder, and enter an API key.
-   Feather encrypts the key with DPAPI and stores it in `auth.json`; `api_key_env` is also supported.
-4. Type a message and press **Enter**. **Shift+Enter** inserts a newline; **Esc** stops the turn.
+2. Run `Feather.exe`. On first launch it creates `%APPDATA%\Feather` and one workspace.
+3. Open **Settings** (`Ctrl+,`). On **Models**, add a provider (name, protocol, Base URL, API key) and at least one
+   model (name, context window, reasoning levels). On **Workspaces**, add the folder(s) Feather should work in.
+   Keys are encrypted per provider with DPAPI; `api_key_env` is also supported.
+4. Select the model and reasoning effort beside the message box, type a message and press **Enter**.
+   **Shift+Enter** inserts a newline; **Esc** stops the turn.
 
 If the machine can only speak TLS 1.0 (stock Windows XP), point `api_base` at a local gateway such as LiteLLM over
 HTTP. Feather speaks the same OpenAI/Anthropic HTTP formats, so a loopback gateway is enough. See
@@ -48,8 +52,8 @@ HTTP. Feather speaks the same OpenAI/Anthropic HTTP formats, so a loopback gatew
 
 ```
 src/common/    JSON, UTF-8, SHA-256, base64, files
-src/core/      config, session, providers, HTTP/SSE, shell, pricing, agent loop
-src/ui/        Win32 window, GDI+ conversation view, settings dialog, resources
+src/core/      app settings, registry, sessions, providers, HTTP/SSE, shell, pricing, agent loop
+src/ui/        Win32 window, workspace tree, GDI+ conversation view, settings window, resources
 tests/         offline tests
 docs/          architecture, XP build notes, configuration, differences from FreeHand
 ```

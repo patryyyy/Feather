@@ -1,16 +1,20 @@
 #pragma once
 
 #include <windows.h>
+#include <commctrl.h>
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/winthread.h"
 #include "core/agent.h"
+#include "core/appsettings.h"
 #include "core/config.h"
 #include "core/session.h"
 #include "ui/chatview.h"
+#include "ui/settings.h"
 
 namespace feather {
 
@@ -23,6 +27,7 @@ class MainWindow : public AgentCallbacks {
   HWND hwnd() const { return hwnd_; }
 
  private:
+  struct ModelChoice;
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
   static LRESULT CALLBACK EditProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
   LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
@@ -47,8 +52,23 @@ class MainWindow : public AgentCallbacks {
   void LayoutChildren();
   void ApplyFonts();
   void RefreshSessions();
+  void RefreshTree();
+  void SelectTreeSession(const std::string& id);
+  void SelectTreeWorkspace(const std::string& id);
+  void OnTreeSelection(NMTREEVIEWW* info);
+  void RefreshModelCombo();
+  void RefreshEffortCombo();
+  void ApplyModelChoice(int index);
+  void ApplyReasoningChoice();
+  int CurrentModelChoiceIndex() const;
+  std::string CurrentReasoning() const;
+  const WorkspaceSpec* ActiveWorkspace() const;
+  std::string ActiveWorkspacePath() const;
+  std::string WorkspaceIdForSession(const SessionInfo& info) const;
+  std::vector<SessionInfo> SessionsInWorkspace(const std::string& workspace_id) const;
+  void EnsureActiveWorkspace();
   void LoadSession(const std::string& id);
-  void NewSession();
+  void NewSession(const ModelChoice* choice = nullptr);
   void SendMessageText();
   void StopTurn();
   void OpenFolder();
@@ -61,7 +81,8 @@ class MainWindow : public AgentCallbacks {
   void SetBusy(bool busy);
   void SaveUiState();
   void LoadUiState();
-  void SelectSessionInList(const std::string& id);
+  void ApplyGeneralSettingsToSession();
+  void ApplyCurrentModelToSession();
   std::wstring EditText() const;
   void SetStatusText(const std::wstring& text);
   void ShowTurnResult(const std::string& status, const std::string& summary);
@@ -80,30 +101,54 @@ class MainWindow : public AgentCallbacks {
   HWND sessions_label_ = nullptr;
   HWND new_button_ = nullptr;
   HWND footer_label_ = nullptr;
-  HWND session_list_ = nullptr;
+  HWND session_tree_ = nullptr;
   HWND title_label_ = nullptr;
   HWND path_label_ = nullptr;
   HWND folder_button_ = nullptr;
   HWND settings_button_ = nullptr;
   HWND chat_view_ = nullptr;
   HWND input_edit_ = nullptr;
+  HWND model_combo_ = nullptr;
+  HWND effort_combo_ = nullptr;
   HWND send_button_ = nullptr;
   HWND stop_button_ = nullptr;
   HWND status_bar_ = nullptr;
   HWND hint_label_ = nullptr;
 
   ChatView chat_;
-  Config global_config_;
+  AppSettings app_settings_;
   Session session_;
   std::unique_ptr<Agent> agent_;
   std::vector<SessionInfo> sessions_;
   std::string selected_id_;
+  std::string active_workspace_id_;
   bool running_ = false;
   bool show_reasoning_ = true;
   bool closing_ = false;
+  bool suppress_tree_select_ = false;
   WNDPROC edit_proc_ = nullptr;
   RECT startup_bounds_ = {0, 0, 0, 0};
   bool has_startup_bounds_ = false;
+
+  struct TreeNodeData {
+    bool workspace = false;
+    std::string id;
+  };
+  std::vector<TreeNodeData> tree_nodes_;
+  std::vector<HTREEITEM> tree_items_;
+
+  struct ModelChoice {
+    std::string provider_id;
+    std::string provider_name;
+    std::string protocol;
+    std::string base_url;
+    std::string api_key_env;
+    std::string model_id;
+    std::string model_name;
+    int64_t context_window = 0;
+    std::vector<std::string> reasoning_levels;
+  };
+  std::vector<ModelChoice> model_choices_;
 
   CriticalSection queue_mutex_;
   std::vector<std::pair<std::string, std::string>> pending_deltas_;

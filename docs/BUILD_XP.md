@@ -94,8 +94,10 @@ On the XP machine:
 
 1. Copy `Feather.exe` and nothing else; the CRT is static.
 2. If GDI+ or WinHTTP is missing, the app reports a startup error (XP SP3 normally has both).
-3. Open **Settings**, choose a local gateway, and set the API base to `http://127.0.0.1:…`.
-4. Use **File → Open Folder…** to pick a working folder.
-5. Send a message such as `Create a hello.txt file and show its contents.` The conversation displays the
+3. Open **Settings → Models**, add a provider with a local HTTP gateway and a model with a context window and
+   reasoning levels.
+4. Open **Settings → Workspaces**, add the folder Feather should work in.
+5. Select the model and effort beside the input, then send a message such as
+   `Create a hello.txt file and show its contents.` The conversation displays the
    tool command and output, and the status bar shows context, cost (when the model price is known) and
    elapsed time.

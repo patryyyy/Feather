@@ -146,6 +146,75 @@ std::string ExtractReply(const std::vector<Json>& output) {
   return text;
 }
 
+const char* kDsmlOpen = "<\xEF\xBD\x9C" "DSML" "\xEF\xBD\x9C";
+const char* kDsmlClose = "</\xEF\xBD\x9C" "DSML" "\xEF\xBD\x9C";
+
+std::string TrimNewlines(const std::string& text) {
+  std::size_t start = 0;
+  std::size_t end = text.size();
+  while (start < end && (text[start] == '\n' || text[start] == '\r' || text[start] == ' ')) ++start;
+  while (end > start && (text[end - 1] == '\n' || text[end - 1] == '\r' || text[end - 1] == ' ')) --end;
+  return text.substr(start, end - start);
+}
+
+bool ParseDsmlToolCalls(const std::string& content, std::string* cleaned, std::vector<ToolCall>* calls) {
+  const std::string open = kDsmlOpen;
+  const std::string close = kDsmlClose;
+  std::size_t block_start = content.find(open);
+  if (block_start == std::string::npos) return false;
+  std::size_t calls_close = content.rfind(close + " calls>");
+  std::size_t invoke_close = content.rfind(close + " invoke>");
+  std::size_t block_end = content.size();
+  if (calls_close != std::string::npos) {
+    block_end = calls_close + close.size() + 7;
+  } else if (invoke_close != std::string::npos) {
+    block_end = invoke_close + close.size() + 8;
+  }
+  std::string region = content.substr(block_start, block_end - block_start);
+  std::size_t search = 0;
+  int counter = 0;
+  while (true) {
+    std::size_t invoke = region.find("invoke name=\"", search);
+    if (invoke == std::string::npos) break;
+    std::size_t name_start = invoke + std::strlen("invoke name=\"");
+    std::size_t name_end = region.find('"', name_start);
+    if (name_end == std::string::npos) break;
+    std::string name = region.substr(name_start, name_end - name_start);
+    Json args = Json::Object();
+    std::size_t param = name_end;
+    while (true) {
+      std::size_t parameter = region.find("parameter name=\"", param);
+      std::size_t invoke_end = region.find(close + " invoke>", name_end);
+      if (parameter == std::string::npos || (invoke_end != std::string::npos && parameter > invoke_end)) break;
+      std::size_t param_start = parameter + std::strlen("parameter name=\"");
+      std::size_t param_end = region.find('"', param_start);
+      if (param_end == std::string::npos) break;
+      std::string param_name = region.substr(param_start, param_end - param_start);
+      std::size_t value_open = region.find('>', param_end);
+      if (value_open == std::string::npos) break;
+      std::size_t value_close = region.find(close, value_open + 1);
+      if (value_close == std::string::npos) break;
+      std::string value = TrimNewlines(region.substr(value_open + 1, value_close - value_open - 1));
+      std::size_t string_attr = region.find("string=\"true\"", param_end);
+      bool is_string = string_attr != std::string::npos && string_attr < value_open;
+      Json parsed = is_string ? Json(value) : Json::Parse(value, nullptr);
+      args[param_name] = (!parsed.is_null() || is_string) ? parsed : Json(value);
+      param = value_close + close.size() + 1;
+    }
+    ToolCall call;
+    call.call_id = "call_dsml_" + RandomHex(3) + "_" + std::to_string(++counter);
+    call.name = name;
+    call.arguments = args.dump(-1);
+    calls->push_back(call);
+    search = invoke + 1;
+  }
+  if (calls->empty()) return false;
+  std::string head = content.substr(0, block_start);
+  std::string tail = block_end < content.size() ? content.substr(block_end) : std::string();
+  *cleaned = TrimNewlines(head + (head.empty() || tail.empty() ? "" : "\n") + tail);
+  return true;
+}
+
 bool OutputRefused(const std::vector<Json>& output) {
   for (const Json& item : output) {
     if (!item["content"].is_array()) continue;
@@ -685,6 +754,7 @@ class ChatProvider : public Provider {
       return result;
     }
     Json body = Json::Object();
+    body["model"] = config.model;
     Json messages = Json::Array();
     Json system = Json::Object();
     system["role"] = "system";
@@ -735,17 +805,9 @@ class ChatProvider : public Provider {
       }
     }
     std::string effort = ToLowerAscii(config.reasoning_effort);
-    if (!effort.empty() && effort != "none") {
-      std::string model = ToLowerAscii(config.model);
-      if (StartsWith(model, "gpt-5") || StartsWith(model, "gpt-6") || StartsWith(model, "o1") ||
-          StartsWith(model, "o3") || StartsWith(model, "o4") || StartsWith(model, "gemini") ||
-          StartsWith(model, "claude")) {
-        body["reasoning_effort"] = effort;
-      } else if (StartsWith(model, "deepseek")) {
-        Json thinking = Json::Object();
-        thinking["type"] = "enabled";
-        body["thinking"] = thinking;
-      }
+    if (!effort.empty()) {
+      if (effort == "off") effort = "none";
+      body["reasoning_effort"] = effort;
     }
 
     std::vector<HttpHeader> headers;
@@ -786,7 +848,7 @@ class ChatProvider : public Provider {
         if (delta["content"].is_string()) {
           std::string piece = delta["content"].as_string();
           content_acc += piece;
-          if (sink) sink("text", piece);
+          if (sink && content_acc.find(kDsmlOpen) == std::string::npos) sink("text", piece);
         }
         if (delta["reasoning_content"].is_string() || delta["reasoning"].is_string()) {
           std::string piece = AsString(delta["reasoning_content"], AsString(delta["reasoning"]));
@@ -890,10 +952,30 @@ class ChatProvider : public Provider {
       finish_reason = AsString(choice["finish_reason"], finish_reason);
       FillUsageFromChat(response["usage"], &result.usage);
       model_name = AsString(response["model"], model_name);
-      if (sink) {
-        if (message["content"].is_string()) sink("text", message["content"].as_string());
-        if (message["reasoning_content"].is_string()) sink("reasoning", message["reasoning_content"].as_string());
+    }
+    if (message["content"].is_string() && !message["tool_calls"].is_array()) {
+      std::vector<ToolCall> dsml_calls;
+      std::string cleaned;
+      if (ParseDsmlToolCalls(message["content"].as_string(), &cleaned, &dsml_calls)) {
+        message["content"] = cleaned;
+        if (config.stream) content_acc = cleaned;
+        Json list = Json::Array();
+        for (const ToolCall& call : dsml_calls) {
+          Json item = Json::Object();
+          item["id"] = call.call_id;
+          item["type"] = "function";
+          Json function = Json::Object();
+          function["name"] = call.name;
+          function["arguments"] = call.arguments;
+          item["function"] = function;
+          list.push_back(item);
+        }
+        message["tool_calls"] = list;
       }
+    }
+    if (!config.stream && sink) {
+      if (message["content"].is_string()) sink("text", message["content"].as_string());
+      if (message["reasoning_content"].is_string()) sink("reasoning", message["reasoning_content"].as_string());
     }
     result.model = model_name.empty() ? config.model : model_name;
     result.status = finish_reason == "length" ? "incomplete" : "completed";

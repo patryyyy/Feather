@@ -39,6 +39,7 @@ struct SessionInfo {
   std::string cwd;
   std::string model;
   std::string provider;
+  std::string workspace_id;
   std::string status;
   int64_t created = 0;
   int64_t updated = 0;

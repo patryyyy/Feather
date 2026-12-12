@@ -9,6 +9,9 @@ namespace feather {
 
 struct Config {
   std::string model = "gpt-6-astra";
+  std::string model_id;
+  std::string provider_id;
+  std::string workspace_id;
   std::string api_base = "https://api.openai.com/v1";
   std::string provider = "openai-responses";
   std::string api_key_env = "OPENAI_API_KEY";
@@ -16,6 +19,7 @@ struct Config {
   bool stream = true;
   bool prompt_cache_key = true;
   std::string reasoning_effort = "high";
+  std::vector<std::string> reasoning_levels;
   std::string reasoning_summary;
   std::string service_tier;
   int64_t max_output_tokens = 0;
@@ -52,6 +56,10 @@ std::vector<std::string> ReasoningEfforts();
 bool SaveApiKey(const std::string& key);
 bool LoadApiKey(std::string* key);
 void ClearApiKey();
+bool SaveProviderKey(const std::string& provider_id, const std::string& key);
+bool LoadProviderKey(const std::string& provider_id, std::string* key);
+void ClearProviderKey(const std::string& provider_id);
+std::vector<std::string> ProviderKeyIds();
 std::string ResolveApiKey(const Config& config);
 
 }  // namespace feather

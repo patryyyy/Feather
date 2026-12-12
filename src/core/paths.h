@@ -9,6 +9,7 @@ std::wstring FeatherHome();
 std::wstring SessionsDir();
 std::wstring SessionDir(const std::string& id);
 std::wstring ConfigPath();
+std::wstring SettingsPath();
 std::wstring AuthPath();
 std::wstring WorkspacesDir();
 std::wstring DefaultWorkspace(const std::string& id);

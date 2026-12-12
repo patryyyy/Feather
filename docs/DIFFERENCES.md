@@ -24,9 +24,14 @@ the model owns, and a meter. It is not a line-by-line port of the Python and Jav
 - **Proxy/TLS.** WinHTTP is used directly. Stock XP Schannel cannot speak TLS 1.2; a local gateway over HTTP
   is the supported way to reach modern APIs. See `BUILD_XP.md`.
 - **Credentials.** A key can be encrypted with DPAPI, in addition to `api_key_env`.
-- **Settings.** The session's provider is fixed. Changing provider on a non-empty session starts a new
-  session instead of converting the transcript, because conversion is lossy across the three native formats
-  (reasoning signatures, tool IDs and system-message rules differ).
+- **Settings.** A native General / Models / Workspaces window replaces the single-provider dialog. Any number
+  of providers and models can be registered, each model with a context window and reasoning levels; the
+  composer exposes model and effort selectors. A session still uses one protocol at a time, so changing
+  protocol on a non-empty session starts a new one instead of converting the transcript (reasoning
+  signatures, tool IDs and system-message rules differ).
+- **Workspaces.** The sidebar is a workspace tree rather than a flat session list. Workspaces group
+  sessions and provide the shell working folder; removing one keeps its files and shows orphaned sessions
+  under **Other**.
 - **Attachments.** The composer accepts text only. The model can still inspect images with the shell, and a
   transcript edited by the model can contain image parts; provider image conversion is implemented.
 - **Compaction.** Optional and basic: a summary request, a recent-item tail, an archive. It is not the
@@ -41,6 +46,8 @@ the model owns, and a meter. It is not a line-by-line port of the Python and Jav
 - `src/freehand/runtime` upstream is standard-library Python; Feather's equivalents are
   `src/core/agent.cpp`, `providers.cpp`, `shell.cpp` and `http.cpp`.
 - The transcript is provider-native. Feather also keeps the same JSON shape so the files remain readable.
+- Some DeepSeek-compatible gateways return tool calls as DSML text instead of `tool_calls`; the Chat provider
+  recognises that markup, turns it into a normal tool call and keeps the markup out of the transcript.
 - Token estimates are used only for display/compaction; exact token counts come from the provider usage.
 - The status line's context number is the last request's input token count, as upstream.
 - The price table is a snapshot. It will drift; the UI says "cost unknown" rather than inventing a number.

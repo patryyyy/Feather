@@ -29,6 +29,7 @@ endif()
 add_library(feather_core STATIC
   src/common/json.cpp
   src/common/util.cpp
+  src/core/appsettings.cpp
   src/core/config.cpp
   src/core/http.cpp
   src/core/paths.cpp

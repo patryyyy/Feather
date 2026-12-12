@@ -254,6 +254,7 @@ bool Session::SaveInfo() {
   info["cwd"] = config.workdir;
   info["model"] = config.model;
   info["provider"] = config.provider;
+  if (!config.workspace_id.empty()) info["workspace_id"] = config.workspace_id;
   info["created"] = meta.created;
   info["updated"] = meta.updated;
   info["status"] = meta.status;
@@ -320,6 +321,7 @@ SessionInfo Session::Info() const {
   info.cwd = config.workdir;
   info.model = config.model;
   info.provider = config.provider;
+  info.workspace_id = config.workspace_id;
   info.status = meta.status;
   info.created = meta.created;
   info.updated = meta.updated;

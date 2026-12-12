@@ -10,7 +10,8 @@ src/
     util.*        UTF-8/UTF-16, base64, SHA-256, files, paths, clock helpers
   core/
     paths.*       %APPDATA%\Feather, sessions, workspaces, data files
-    config.*      settings model, JSON persistence, DPAPI credential store
+    appsettings.* provider/model registry, workspaces, general settings
+    config.*      resolved session settings, JSON persistence, DPAPI credential store
     session.*     one session directory, transcript, metadata, journal
     pricing.*     built-in model prices and cost arithmetic
     http.*        WinHTTP transport and SSE framing
@@ -21,7 +22,7 @@ src/
     theme.*       GDI+ fonts, colours, DPI scaling, Win32 fonts
     chatview.*    custom-painted conversation, markdown-lite blocks, scrolling
     mainwindow.*  sessions sidebar, header, composer, status bar, menus
-    settings.*    modal settings dialog
+    settings.*    modal Settings window: General / Models / Workspaces
     resources.rc  icon, manifest, accelerator table, dialog template
     app.manifest  Common Controls v6, asInvoker
   main.cpp        GDI+/COM startup and the Win32 message loop
@@ -33,7 +34,7 @@ Each session lives in `%APPDATA%\Feather\sessions\<id>` (or `FEATHER_HOME`):
 
 ```
 session.json                 small record shown in the sidebar
-config.json                  this session's model/API/workdir settings
+config.json                  resolved provider/model/workspace settings for this session
 prompt.md                    the system prompt for this session
 transcript.json              {"items": [...]} — the authoritative context
 log/journal.jsonl            every user turn, model call, tool call/result, edit
@@ -79,8 +80,9 @@ The transcript is stored in the provider's native format:
 - **Anthropic Messages** (`anthropic`): `messages` with text/thinking/tool_use/tool_result blocks;
   streamed as Messages SSE, with prompt-cache breakpoints on the top-level request.
 
-A session is fixed to one provider format. The Settings dialog starts a new session when the provider
-changes on a non-empty conversation, rather than silently mangling the history.
+A session uses one provider format at a time. The model selector and Settings start a new session when the
+protocol changes on a non-empty conversation, rather than silently mangling the history. Switching between
+models of the same protocol keeps the transcript and updates the context window and reasoning levels.
 
 ## Shell tool
 
@@ -105,11 +107,20 @@ gateway that reports usage, the numbers are the gateway's; they are not a provid
 
 ## Threading and UI
 
-The Win32 UI owns the main thread. One worker thread runs a turn. Deltas are batched under a mutex into one
-posted notification; tool starts/ends, status snapshots and turn ends are separate posted messages. The
-conversation view is a custom-painted child that re-lays out GDI+ text blocks on resize and streams. All
-session switching, settings, folder changes and new sessions are disabled while a turn is running; Stop is
-always available.
+The Win32 UI owns the main thread. One worker thread runs a turn; synchronization uses Win32 critical
+sections and `CreateThread` rather than STL synchronization, so the build does not depend on Vista-only
+thread primitives. Deltas are batched under a lock into one posted notification; tool starts/ends, status
+snapshots and turn ends are separate posted messages. The conversation view is a custom-painted child that
+re-lays out GDI+ text blocks on resize and streams. Workspace/session switching, model switching, settings,
+folder changes and new sessions are disabled while a turn is running; Stop is always available.
+
+## Workspaces and sessions
+
+`settings.json` is the provider/model and workspace registry. The left sidebar is a tree: workspace roots
+contain their sessions. A session's `config.json` stores `workspace_id`; sessions from before the registry
+are grouped by their `workdir` or, if no workspace matches, under **Other**. Removing a workspace never
+deletes the folder or its sessions. The composer's model selector writes the chosen provider/model IDs and
+resolved endpoint into the current session config; the effort selector writes `reasoning_effort`.
 
 ## Security boundary
 

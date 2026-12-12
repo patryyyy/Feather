@@ -29,6 +29,10 @@ constexpr UINT kStatusMessage = WM_APP + 2;
 constexpr UINT kTurnEndMessage = WM_APP + 3;
 constexpr UINT kToolStartMessage = WM_APP + 4;
 constexpr UINT kToolEndMessage = WM_APP + 5;
+constexpr int kSessionTreeId = 1002;
+constexpr int kModelComboId = 2101;
+constexpr int kEffortComboId = 2102;
+const wchar_t* kOtherWorkspace = L"__other__";
 
 struct StatusPayload {
   Meta meta;
@@ -515,14 +519,21 @@ void MainWindow::OnCreate() {
   CreateChildren();
   ApplyFonts();
   RefreshSessions();
+  EnsureActiveWorkspace();
   if (!selected_id_.empty() && PathExists(SessionDir(selected_id_))) {
     LoadSession(selected_id_);
-  } else if (!sessions_.empty()) {
-    LoadSession(sessions_.front().id);
   } else {
-    NewSession();
+    std::vector<SessionInfo> workspace_sessions = SessionsInWorkspace(active_workspace_id_);
+    if (!workspace_sessions.empty()) {
+      LoadSession(workspace_sessions.front().id);
+    } else {
+      NewSession();
+    }
   }
   chat_.SetShowReasoning(show_reasoning_);
+  RefreshModelCombo();
+  if (session_.config.model.empty() && !model_choices_.empty() && !running_) ApplyModelChoice(0);
+  RefreshEffortCombo();
   SetBusy(false);
 }
 
@@ -530,7 +541,7 @@ void MainWindow::BuildMenu() {
   HMENU menu = CreateMenu();
   HMENU file = CreatePopupMenu();
   AppendMenuW(file, MF_STRING, ID_NEW_SESSION, L"&New Session\tCtrl+N");
-  AppendMenuW(file, MF_STRING, ID_OPEN_FOLDER, L"Open &Folder…\tCtrl+O");
+  AppendMenuW(file, MF_STRING, ID_OPEN_FOLDER, L"Add or Switch &Workspace…\tCtrl+O");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file, MF_STRING, ID_SETTINGS, L"&Settings…\tCtrl+,");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
@@ -563,14 +574,14 @@ void MainWindow::BuildMenu() {
 void MainWindow::CreateChildren() {
   brand_label_ = CreateWindowExW(0, L"STATIC", L"Feather", WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 0, 0, hwnd_,
                                  nullptr, instance_, nullptr);
-  sessions_label_ = CreateWindowExW(0, L"STATIC", L"SESSIONS", WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 0, 0, hwnd_,
-                                    nullptr, instance_, nullptr);
+  sessions_label_ = CreateWindowExW(0, L"STATIC", L"WORKSPACES", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 0, 0,
+                                    0, 0, hwnd_, nullptr, instance_, nullptr);
   new_button_ = CreateWindowExW(0, L"BUTTON", L"New session", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0,
                                 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(ID_NEW_SESSION), instance_, nullptr);
-  session_list_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED |
-                                      LBS_NOINTEGRALHEIGHT,
-                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(IDC_SESSION_LIST), instance_, nullptr);
+  session_tree_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
+                                      TVS_HASLINES | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL,
+                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kSessionTreeId), instance_, nullptr);
   footer_label_ = CreateWindowExW(0, L"STATIC",
                                   Utf8ToWide(std::string("Windows XP edition · v") + FEATHER_VERSION).c_str(),
                                   WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 0, 0, hwnd_, nullptr, instance_, nullptr);
@@ -578,8 +589,8 @@ void MainWindow::CreateChildren() {
                                  0, 0, hwnd_, nullptr, instance_, nullptr);
   path_label_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS, 0, 0, 0, 0,
                                 hwnd_, nullptr, instance_, nullptr);
-  folder_button_ = CreateWindowExW(0, L"BUTTON", L"Folder…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0,
-                                   0, 0, hwnd_, reinterpret_cast<HMENU>(ID_OPEN_FOLDER), instance_, nullptr);
+  folder_button_ = CreateWindowExW(0, L"BUTTON", L"Workspace…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0,
+                                   0, 0, 0, hwnd_, reinterpret_cast<HMENU>(ID_OPEN_FOLDER), instance_, nullptr);
   settings_button_ = CreateWindowExW(0, L"BUTTON", L"Settings", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0,
                                      0, 0, 0, hwnd_, reinterpret_cast<HMENU>(ID_SETTINGS), instance_, nullptr);
   chat_view_ = chat_.Create(hwnd_, 1001);
@@ -590,6 +601,12 @@ void MainWindow::CreateChildren() {
   SetPropW(input_edit_, L"FeatherMain", this);
   edit_proc_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(input_edit_, GWLP_WNDPROC,
                                                            reinterpret_cast<LONG_PTR>(&MainWindow::EditProc)));
+  model_combo_ = CreateWindowExW(0, L"COMBOBOX", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 0, 0, 0, 0,
+                                 hwnd_, reinterpret_cast<HMENU>(kModelComboId), instance_, nullptr);
+  effort_combo_ = CreateWindowExW(0, L"COMBOBOX", L"",
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 0, 0, 0, 0,
+                                  hwnd_, reinterpret_cast<HMENU>(kEffortComboId), instance_, nullptr);
   send_button_ = CreateWindowExW(0, L"BUTTON", L"Send", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0,
                                  0, hwnd_, reinterpret_cast<HMENU>(ID_SEND), instance_, nullptr);
   stop_button_ = CreateWindowExW(0, L"BUTTON", L"Stop", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0,
@@ -601,7 +618,7 @@ void MainWindow::CreateChildren() {
 
   int parts[4] = {theme::Scale(330), theme::Scale(600), theme::Scale(730), -1};
   SendMessageW(status_bar_, SB_SETPARTS, 4, reinterpret_cast<LPARAM>(parts));
-  SetWindowTheme(session_list_, L"Explorer", nullptr);
+  SetWindowTheme(session_tree_, L"Explorer", nullptr);
 }
 
 void MainWindow::ApplyFonts() {
@@ -623,7 +640,9 @@ void MainWindow::ApplyFonts() {
   SendMessageW(settings_button_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
   SendMessageW(send_button_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
   SendMessageW(stop_button_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
-  SendMessageW(session_list_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
+  SendMessageW(session_tree_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
+  SendMessageW(model_combo_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
+  SendMessageW(effort_combo_, WM_SETFONT, reinterpret_cast<WPARAM>(button), TRUE);
   SendMessageW(input_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(input), TRUE);
   SendMessageW(status_bar_, WM_SETFONT, reinterpret_cast<WPARAM>(status), TRUE);
 }
@@ -655,19 +674,15 @@ void MainWindow::LayoutChildren() {
                SWP_NOZORDER | SWP_NOACTIVATE);
   SetWindowPos(new_button_, nullptr, pad, theme::Scale(78), sidebar - pad * 2, theme::Scale(28),
                SWP_NOZORDER | SWP_NOACTIVATE);
-  SetWindowPos(session_list_, nullptr, theme::Scale(12), list_top, sidebar - theme::Scale(24),
+  SetWindowPos(session_tree_, nullptr, theme::Scale(12), list_top, sidebar - theme::Scale(24),
                std::max(0, height - status_height - list_top - footer_height), SWP_NOZORDER | SWP_NOACTIVATE);
-  RECT list_rect;
-  GetClientRect(session_list_, &list_rect);
-  int visible_items = std::max(1, static_cast<int>(list_rect.bottom - list_rect.top) / theme::Scale(52));
-  ShowScrollBar(session_list_, SB_VERT, static_cast<int>(sessions_.size()) > visible_items);
   SetWindowPos(footer_label_, nullptr, pad, height - status_height - footer_height + theme::Scale(6),
                sidebar - pad * 2, theme::Scale(18), SWP_NOZORDER | SWP_NOACTIVATE);
 
   int main_x = sidebar;
   int header_height = theme::Scale(64);
-  int settings_width = theme::Scale(76);
-  int folder_width = theme::Scale(76);
+  int settings_width = theme::Scale(84);
+  int folder_width = theme::Scale(92);
   int button_gap = theme::Scale(8);
   SetWindowPos(settings_button_, nullptr, width - theme::Scale(24) - settings_width, theme::Scale(14), settings_width,
                theme::Scale(28), SWP_NOZORDER | SWP_NOACTIVATE);
@@ -679,22 +694,28 @@ void MainWindow::LayoutChildren() {
   SetWindowPos(path_label_, nullptr, main_x + theme::Scale(24), theme::Scale(37),
                width - main_x - theme::Scale(24) * 2, theme::Scale(20), SWP_NOZORDER | SWP_NOACTIVATE);
 
-  int composer_height = theme::Scale(112);
+  int composer_height = theme::Scale(128);
   int chat_height = std::max(0, height - status_height - header_height - composer_height);
   SetWindowPos(chat_view_, nullptr, main_x, header_height, width - main_x, chat_height,
                SWP_NOZORDER | SWP_NOACTIVATE);
-  int send_width = theme::Scale(86);
-  int stop_width = theme::Scale(70);
+  int send_width = theme::Scale(84);
+  int stop_width = theme::Scale(66);
+  int right_width = theme::Scale(190);
   int edit_x = main_x + theme::Scale(24);
   int edit_y = header_height + chat_height + theme::Scale(10);
-  int edit_width = std::max(0, width - edit_x - theme::Scale(24) - send_width - stop_width - button_gap * 2);
-  SetWindowPos(input_edit_, nullptr, edit_x, edit_y, edit_width, theme::Scale(66),
+  int edit_width = std::max< int>(40, width - edit_x - theme::Scale(24) - right_width - theme::Scale(10));
+  SetWindowPos(input_edit_, nullptr, edit_x, edit_y, edit_width, theme::Scale(84),
                SWP_NOZORDER | SWP_NOACTIVATE);
-  SetWindowPos(stop_button_, nullptr, edit_x + edit_width + button_gap, edit_y + theme::Scale(34), stop_width,
-               theme::Scale(30), SWP_NOZORDER | SWP_NOACTIVATE);
-  SetWindowPos(send_button_, nullptr, edit_x + edit_width + button_gap + stop_width + button_gap,
-               edit_y + theme::Scale(34), send_width, theme::Scale(30), SWP_NOZORDER | SWP_NOACTIVATE);
-  SetWindowPos(hint_label_, nullptr, edit_x, edit_y + theme::Scale(68), edit_width, theme::Scale(16),
+  int right_x = edit_x + edit_width + theme::Scale(10);
+  SetWindowPos(model_combo_, nullptr, right_x, edit_y, right_width, theme::Scale(200),
+               SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(effort_combo_, nullptr, right_x, edit_y + theme::Scale(28), right_width, theme::Scale(150),
+               SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(stop_button_, nullptr, right_x, edit_y + theme::Scale(58), stop_width, theme::Scale(28),
+               SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(send_button_, nullptr, right_x + stop_width + theme::Scale(6), edit_y + theme::Scale(58), send_width,
+               theme::Scale(28), SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(hint_label_, nullptr, edit_x, edit_y + theme::Scale(88), edit_width, theme::Scale(16),
                SWP_NOZORDER | SWP_NOACTIVATE);
   SetWindowPos(status_bar_, nullptr, 0, height - status_height, width, status_height,
                SWP_NOZORDER | SWP_NOACTIVATE);
@@ -719,7 +740,7 @@ void MainWindow::OnPaint() {
   int header_height = theme::Scale(64);
   RECT header = {sidebar, header_height - 1, width, header_height};
   FillRect(dc, &header, theme::Brush(theme::Border()));
-  int composer_top = height - status_height - theme::Scale(112);
+  int composer_top = height - status_height - theme::Scale(128);
   RECT composer = {sidebar, composer_top, width, composer_top + 1};
   FillRect(dc, &composer, theme::Brush(theme::Border()));
   EndPaint(hwnd_, &paint);
@@ -728,13 +749,14 @@ void MainWindow::OnPaint() {
 void MainWindow::OnCommand(WPARAM wparam, LPARAM lparam) {
   (void)lparam;
   int id = LOWORD(wparam);
-  if (id == IDC_SESSION_LIST && HIWORD(wparam) == LBN_SELCHANGE) {
-    if (running_) return;
-    int index = static_cast<int>(SendMessageW(session_list_, LB_GETCURSEL, 0, 0));
-    if (index >= 0 && index < static_cast<int>(sessions_.size())) {
-      const std::string next_id = sessions_[static_cast<std::size_t>(index)].id;
-      if (next_id != selected_id_) LoadSession(next_id);
-    }
+  int code = HIWORD(wparam);
+  if (id == kModelComboId && code == CBN_SELCHANGE) {
+    int index = static_cast<int>(SendMessageW(model_combo_, CB_GETCURSEL, 0, 0));
+    ApplyModelChoice(index);
+    return;
+  }
+  if (id == kEffortComboId && code == CBN_SELCHANGE) {
+    ApplyReasoningChoice();
     return;
   }
   switch (id) {
@@ -771,14 +793,15 @@ void MainWindow::OnCommand(WPARAM wparam, LPARAM lparam) {
       Session::Delete(deleted_id);
       session_ = Session();
       RefreshSessions();
-      if (!sessions_.empty()) LoadSession(sessions_.front().id);
+      std::vector<SessionInfo> workspace_sessions = SessionsInWorkspace(active_workspace_id_);
+      if (!workspace_sessions.empty()) LoadSession(workspace_sessions.front().id);
       else NewSession();
       break;
     }
     case ID_SHOW_REASONING_MENU:
       show_reasoning_ = !show_reasoning_;
-      global_config_.show_reasoning = show_reasoning_;
-      global_config_.Save(ConfigPath());
+      app_settings_.show_reasoning = show_reasoning_;
+      app_settings_.Save(SettingsPath());
       chat_.SetShowReasoning(show_reasoning_);
       break;
     default: break;
@@ -786,7 +809,11 @@ void MainWindow::OnCommand(WPARAM wparam, LPARAM lparam) {
 }
 
 void MainWindow::OnNotify(LPARAM lparam) {
-  (void)lparam;
+  NMHDR* header = reinterpret_cast<NMHDR*>(lparam);
+  if (!header) return;
+  if (header->idFrom == kSessionTreeId && header->code == TVN_SELCHANGEDW) {
+    OnTreeSelection(reinterpret_cast<NMTREEVIEWW*>(lparam));
+  }
 }
 
 void MainWindow::OnMeasureItem(LPARAM lparam) {
@@ -860,24 +887,159 @@ void MainWindow::OnDrawItem(LPARAM lparam) {
 
 void MainWindow::RefreshSessions() {
   sessions_ = Session::List();
-  SendMessageW(session_list_, LB_RESETCONTENT, 0, 0);
-  for (const SessionInfo& session : sessions_) {
-    std::wstring title = Utf8ToWide(session.title.empty() ? "New session" : session.title);
-    SendMessageW(session_list_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title.c_str()));
-  }
-  RECT list_rect;
-  GetClientRect(session_list_, &list_rect);
-  int visible_items = std::max(1, static_cast<int>(list_rect.bottom - list_rect.top) / theme::Scale(52));
-  ShowScrollBar(session_list_, SB_VERT, static_cast<int>(sessions_.size()) > visible_items);
-  SelectSessionInList(selected_id_);
+  RefreshTree();
 }
 
-void MainWindow::SelectSessionInList(const std::string& id) {
-  for (std::size_t i = 0; i < sessions_.size(); ++i) {
-    if (sessions_[i].id == id) {
-      SendMessageW(session_list_, LB_SETCURSEL, i, 0);
-      return;
+void MainWindow::RefreshTree() {
+  if (!session_tree_) return;
+  suppress_tree_select_ = true;
+  TreeView_DeleteAllItems(session_tree_);
+  tree_nodes_.clear();
+  tree_items_.clear();
+
+  auto insert = [&](HTREEITEM parent, const std::wstring& text, bool workspace, const std::string& id,
+                    bool children) -> HTREEITEM {
+    TreeNodeData data;
+    data.workspace = workspace;
+    data.id = id;
+    tree_nodes_.push_back(data);
+    TVINSERTSTRUCTW insert_item;
+    std::memset(&insert_item, 0, sizeof(insert_item));
+    insert_item.hParent = parent;
+    insert_item.hInsertAfter = TVI_LAST;
+    TVITEMW item;
+    std::memset(&item, 0, sizeof(item));
+    item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN;
+    item.pszText = const_cast<wchar_t*>(text.c_str());
+    item.lParam = static_cast<LPARAM>(tree_nodes_.size() - 1);
+    item.cChildren = children ? 1 : 0;
+    insert_item.item = item;
+    HTREEITEM handle = TreeView_InsertItem(session_tree_, &insert_item);
+    tree_items_.push_back(handle);
+    return handle;
+  };
+
+  for (const WorkspaceSpec& workspace : app_settings_.workspaces) {
+    std::vector<SessionInfo> items = SessionsInWorkspace(workspace.id);
+    HTREEITEM root = insert(TVI_ROOT, theme::Elide(Utf8ToWide(workspace.name), 30), true, workspace.id, !items.empty());
+    for (const SessionInfo& session : items) {
+      insert(root, theme::Elide(Utf8ToWide(session.title.empty() ? "New session" : session.title), 32), false,
+             session.id, false);
     }
+    TreeView_Expand(session_tree_, root, TVE_EXPAND);
+  }
+
+  std::vector<SessionInfo> others = SessionsInWorkspace(WideToUtf8(kOtherWorkspace));
+  if (!others.empty()) {
+    HTREEITEM root = insert(TVI_ROOT, L"Other", true, WideToUtf8(kOtherWorkspace), true);
+    for (const SessionInfo& session : others) {
+      insert(root, theme::Elide(Utf8ToWide(session.title.empty() ? "New session" : session.title), 32), false,
+             session.id, false);
+    }
+    TreeView_Expand(session_tree_, root, TVE_EXPAND);
+  }
+
+  suppress_tree_select_ = false;
+  if (!selected_id_.empty()) {
+    SelectTreeSession(selected_id_);
+  } else if (!active_workspace_id_.empty()) {
+    SelectTreeWorkspace(active_workspace_id_);
+  }
+}
+
+void MainWindow::SelectTreeSession(const std::string& id) {
+  for (std::size_t i = 0; i < tree_nodes_.size(); ++i) {
+    if (tree_nodes_[i].workspace || tree_nodes_[i].id != id) continue;
+    HTREEITEM item = tree_items_[i];
+    HTREEITEM parent = TreeView_GetParent(session_tree_, item);
+    if (parent) TreeView_Expand(session_tree_, parent, TVE_EXPAND);
+    suppress_tree_select_ = true;
+    TreeView_SelectItem(session_tree_, item);
+    TreeView_EnsureVisible(session_tree_, item);
+    suppress_tree_select_ = false;
+    return;
+  }
+}
+
+void MainWindow::SelectTreeWorkspace(const std::string& id) {
+  for (std::size_t i = 0; i < tree_nodes_.size(); ++i) {
+    if (!tree_nodes_[i].workspace || tree_nodes_[i].id != id) continue;
+    suppress_tree_select_ = true;
+    TreeView_SelectItem(session_tree_, tree_items_[i]);
+    TreeView_Expand(session_tree_, tree_items_[i], TVE_EXPAND);
+    suppress_tree_select_ = false;
+    return;
+  }
+}
+
+std::string MainWindow::WorkspaceIdForSession(const SessionInfo& info) const {
+  if (!info.workspace_id.empty() && app_settings_.FindWorkspace(info.workspace_id)) return info.workspace_id;
+  const WorkspaceSpec* by_path = app_settings_.FindWorkspaceByPath(info.cwd);
+  if (by_path) return by_path->id;
+  return WideToUtf8(kOtherWorkspace);
+}
+
+std::vector<SessionInfo> MainWindow::SessionsInWorkspace(const std::string& workspace_id) const {
+  std::vector<SessionInfo> result;
+  for (const SessionInfo& session : sessions_) {
+    if (WorkspaceIdForSession(session) == workspace_id) result.push_back(session);
+  }
+  return result;
+}
+
+const WorkspaceSpec* MainWindow::ActiveWorkspace() const {
+  const WorkspaceSpec* workspace = app_settings_.FindWorkspace(active_workspace_id_);
+  if (workspace) return workspace;
+  if (!app_settings_.workspaces.empty()) return &app_settings_.workspaces.front();
+  return nullptr;
+}
+
+std::string MainWindow::ActiveWorkspacePath() const {
+  const WorkspaceSpec* workspace = ActiveWorkspace();
+  return workspace ? workspace->path : std::string();
+}
+
+void MainWindow::EnsureActiveWorkspace() {
+  if (app_settings_.workspaces.empty()) {
+    active_workspace_id_ = app_settings_.EnsureDefaultWorkspace();
+  } else if (!app_settings_.FindWorkspace(active_workspace_id_)) {
+    active_workspace_id_ = app_settings_.FindWorkspace(app_settings_.selected_workspace)
+                               ? app_settings_.selected_workspace
+                               : app_settings_.workspaces.front().id;
+  }
+  app_settings_.selected_workspace = active_workspace_id_;
+}
+
+void MainWindow::OnTreeSelection(NMTREEVIEWW* info) {
+  if (!info || suppress_tree_select_ || running_) return;
+  TVITEMW item = info->itemNew;
+  item.mask = TVIF_PARAM;
+  if (!TreeView_GetItem(session_tree_, &item)) return;
+  std::size_t index = static_cast<std::size_t>(item.lParam);
+  if (index >= tree_nodes_.size()) return;
+  const TreeNodeData& node = tree_nodes_[index];
+  if (node.workspace) {
+    active_workspace_id_ = node.id;
+    app_settings_.selected_workspace = node.id;
+    app_settings_.Save(SettingsPath());
+    std::vector<SessionInfo> items = SessionsInWorkspace(node.id);
+    if (!items.empty()) {
+      LoadSession(items.front().id);
+    } else if (node.id == WideToUtf8(kOtherWorkspace)) {
+      EnsureActiveWorkspace();
+      NewSession();
+    } else {
+      NewSession();
+    }
+  } else {
+    for (const SessionInfo& session : sessions_) {
+      if (session.id == node.id && WorkspaceIdForSession(session) != WideToUtf8(kOtherWorkspace)) {
+        active_workspace_id_ = WorkspaceIdForSession(session);
+        app_settings_.selected_workspace = active_workspace_id_;
+        break;
+      }
+    }
+    LoadSession(node.id);
   }
 }
 
@@ -894,22 +1056,149 @@ void MainWindow::LoadSession(const std::string& id) {
   }
   session_ = std::move(next);
   selected_id_ = session_.id;
-  if (!session_.config.workdir.empty()) global_config_.workdir = session_.config.workdir;
+  if (!session_.config.workspace_id.empty() && app_settings_.FindWorkspace(session_.config.workspace_id)) {
+    active_workspace_id_ = session_.config.workspace_id;
+  } else if (const WorkspaceSpec* workspace = app_settings_.FindWorkspaceByPath(session_.config.workdir)) {
+    active_workspace_id_ = workspace->id;
+    session_.config.workspace_id = workspace->id;
+  }
+  if (!active_workspace_id_.empty()) {
+    app_settings_.selected_workspace = active_workspace_id_;
+    app_settings_.Save(SettingsPath());
+  }
+
+  const ProviderSpec* provider = app_settings_.FindProvider(session_.config.provider_id);
+  const ModelSpec* model = provider ? app_settings_.FindModel(provider->id, session_.config.model_id) : nullptr;
+  if (!provider || !model) {
+    for (const ProviderSpec& candidate : app_settings_.providers) {
+      if (candidate.protocol != session_.config.provider) continue;
+      if (!session_.config.api_base.empty() && candidate.base_url != session_.config.api_base) continue;
+      for (const ModelSpec& candidate_model : candidate.models) {
+        if (candidate_model.name != session_.config.model) continue;
+        provider = &candidate;
+        model = &candidate_model;
+        session_.config.provider_id = candidate.id;
+        session_.config.model_id = candidate_model.id;
+        break;
+      }
+      if (provider && model) break;
+    }
+  }
+  if (provider && model && (session_.items.empty() || provider->protocol == session_.config.provider)) {
+    const std::string reasoning = session_.config.reasoning_effort;
+    ApplyProviderToConfig(*provider, *model, reasoning, &session_.config);
+    session_.config.workspace_id = active_workspace_id_;
+    session_.SaveConfig();
+  }
+
   agent_ = std::make_unique<Agent>(&session_, this);
   agent_->Start();
   running_ = false;
   SetBusy(false);
-  SelectSessionInList(selected_id_);
+  RefreshSessions();
+  SelectTreeSession(selected_id_);
+  RefreshModelCombo();
+  if (session_.config.model.empty() && !model_choices_.empty() && !running_) ApplyModelChoice(0);
+  RefreshEffortCombo();
   RebuildChatFromSession();
   UpdateHeader();
   UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
   SetFocus(input_edit_);
 }
 
-void MainWindow::NewSession() {
+void MainWindow::NewSession(const ModelChoice* choice) {
   if (running_) return;
+  EnsureActiveWorkspace();
+  const WorkspaceSpec* workspace = ActiveWorkspace();
+  if (!workspace) {
+    MessageBoxW(hwnd_, L"Add a workspace in Settings first.", L"Feather", MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+
+  ModelChoice selected;
+  bool has_model = false;
+  if (choice && !choice->model_name.empty()) {
+    selected = *choice;
+    has_model = true;
+  } else if (!model_choices_.empty()) {
+    int current = CurrentModelChoiceIndex();
+    selected = current >= 0 ? model_choices_[static_cast<std::size_t>(current)] : model_choices_.front();
+    has_model = !selected.model_name.empty();
+  }
+  if (!has_model) {
+    bool exact = false;
+    for (const ProviderSpec& provider : app_settings_.providers) {
+      for (const ModelSpec& model : provider.models) {
+        if (session_.config.provider_id == provider.id &&
+            (session_.config.model_id == model.id || session_.config.model == model.name)) {
+          selected.provider_id = provider.id;
+          selected.provider_name = provider.name;
+          selected.protocol = provider.protocol;
+          selected.base_url = provider.base_url;
+          selected.api_key_env = provider.api_key_env;
+          selected.model_id = model.id;
+          selected.model_name = model.name;
+          selected.context_window = model.context_window;
+          selected.reasoning_levels = model.reasoning_levels;
+          has_model = true;
+          exact = true;
+          break;
+        }
+      }
+      if (exact) break;
+    }
+    if (!has_model) {
+      for (const ProviderSpec& provider : app_settings_.providers) {
+        if (provider.models.empty()) continue;
+        const ModelSpec& model = provider.models.front();
+        selected.provider_id = provider.id;
+        selected.provider_name = provider.name;
+        selected.protocol = provider.protocol;
+        selected.base_url = provider.base_url;
+        selected.api_key_env = provider.api_key_env;
+        selected.model_id = model.id;
+        selected.model_name = model.name;
+        selected.context_window = model.context_window;
+        selected.reasoning_levels = model.reasoning_levels;
+        has_model = true;
+        break;
+      }
+    }
+  }
+
+  Config cfg;
+  if (has_model) {
+    cfg.provider_id = selected.provider_id;
+    cfg.model_id = selected.model_id;
+    cfg.provider = selected.protocol;
+    cfg.api_base = selected.base_url;
+    cfg.api_key_env = selected.api_key_env;
+    cfg.model = selected.model_name;
+    cfg.context_window = selected.context_window;
+    cfg.reasoning_levels = selected.reasoning_levels;
+    cfg.reasoning_effort = session_.config.reasoning_effort;
+    bool found = false;
+    for (const std::string& level : cfg.reasoning_levels) {
+      if (level == cfg.reasoning_effort) found = true;
+    }
+    if (!found) cfg.reasoning_effort = cfg.reasoning_levels.empty() ? "medium" : cfg.reasoning_levels.front();
+  } else {
+    cfg.provider.clear();
+    cfg.model.clear();
+    cfg.model_id.clear();
+    cfg.provider_id.clear();
+    cfg.api_base.clear();
+    cfg.api_key_env.clear();
+  }
+  cfg.workdir = workspace->path;
+  cfg.workspace_id = workspace->id;
+  cfg.show_reasoning = app_settings_.show_reasoning;
+  cfg.stream = app_settings_.stream;
+  cfg.compaction_enabled = app_settings_.compaction_enabled;
+  cfg.bash_timeout_s = app_settings_.bash_timeout_s;
+  cfg.stream_idle_timeout_ms = app_settings_.stream_idle_timeout_ms;
+
   Session next;
-  Config cfg = global_config_;
   if (!next.Create(cfg, cfg.workdir)) {
     MessageBoxW(hwnd_, L"Feather could not create a session in the data folder.", L"Feather", MB_OK | MB_ICONERROR);
     return;
@@ -920,11 +1209,18 @@ void MainWindow::NewSession() {
   }
   session_ = std::move(next);
   selected_id_ = session_.id;
+  active_workspace_id_ = workspace->id;
+  app_settings_.selected_workspace = active_workspace_id_;
+  app_settings_.Save(SettingsPath());
   agent_ = std::make_unique<Agent>(&session_, this);
   agent_->Start();
   running_ = false;
   SetBusy(false);
   RefreshSessions();
+  SelectTreeSession(selected_id_);
+  RefreshModelCombo();
+  if (session_.config.model.empty() && !model_choices_.empty() && !running_) ApplyModelChoice(0);
+  RefreshEffortCombo();
   RebuildChatFromSession();
   UpdateHeader();
   UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
@@ -933,6 +1229,11 @@ void MainWindow::NewSession() {
 
 void MainWindow::SendMessageText() {
   if (running_ || !agent_) return;
+  if (session_.config.model.empty()) {
+    MessageBoxW(hwnd_, L"No model is configured. Open Settings → Models to add a provider and a model.",
+                L"Feather", MB_OK | MB_ICONINFORMATION);
+    return;
+  }
   std::wstring text = TrimWide(EditText());
   if (text.empty()) return;
   SetWindowTextW(input_edit_, L"");
@@ -962,7 +1263,7 @@ void MainWindow::OpenFolder() {
   BROWSEINFOW browse;
   std::memset(&browse, 0, sizeof(browse));
   browse.hwndOwner = hwnd_;
-  browse.lpszTitle = L"Choose the folder Feather works in";
+  browse.lpszTitle = L"Choose a workspace folder";
   browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
   PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&browse);
   if (!item) return;
@@ -971,51 +1272,249 @@ void MainWindow::OpenFolder() {
   if (SHGetPathFromIDListW(item, path)) folder = path;
   CoTaskMemFree(item);
   if (folder.empty()) return;
-  global_config_.workdir = WideToUtf8(folder);
-  global_config_.Save(ConfigPath());
-  if (agent_ && !running_) {
-    session_.config.workdir = global_config_.workdir;
-    session_.SaveConfig();
-    agent_->ApplyConfig(session_.config);
+  std::string utf8 = WideToUtf8(folder);
+  WorkspaceSpec* workspace = app_settings_.FindWorkspaceByPath(utf8);
+  if (!workspace) {
+    WorkspaceSpec created;
+    created.id = NewId();
+    std::wstring name = PathFileName(folder);
+    created.name = name.empty() ? "Workspace" : WideToUtf8(name);
+    created.path = utf8;
+    app_settings_.workspaces.push_back(created);
+    workspace = &app_settings_.workspaces.back();
   }
+  active_workspace_id_ = workspace->id;
+  app_settings_.selected_workspace = workspace->id;
+  app_settings_.Save(SettingsPath());
+  RefreshSessions();
+  std::vector<SessionInfo> items = SessionsInWorkspace(active_workspace_id_);
+  if (!items.empty()) {
+    LoadSession(items.front().id);
+  } else {
+    NewSession();
+  }
+}
+
+void MainWindow::RefreshModelCombo() {
+  if (!model_combo_) return;
+  model_choices_.clear();
+  SendMessageW(model_combo_, CB_RESETCONTENT, 0, 0);
+  for (const ProviderSpec& provider : app_settings_.providers) {
+    for (const ModelSpec& model : provider.models) {
+      ModelChoice choice;
+      choice.provider_id = provider.id;
+      choice.provider_name = provider.name;
+      choice.protocol = provider.protocol;
+      choice.base_url = provider.base_url;
+      choice.api_key_env = provider.api_key_env;
+      choice.model_id = model.id;
+      choice.model_name = model.name;
+      choice.context_window = model.context_window;
+      choice.reasoning_levels = model.reasoning_levels;
+      std::wstring label = Utf8ToWide(provider.name) + L" / " + Utf8ToWide(model.name);
+      SendMessageW(model_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+      model_choices_.push_back(std::move(choice));
+    }
+  }
+  int selected = CurrentModelChoiceIndex();
+  if (selected < 0 && !session_.config.model.empty()) {
+    ModelChoice current;
+    current.provider_id = session_.config.provider_id;
+    current.provider_name = "Current";
+    current.protocol = session_.config.provider;
+    current.base_url = session_.config.api_base;
+    current.api_key_env = session_.config.api_key_env;
+    current.model_id = session_.config.model_id.empty() ? session_.config.model : session_.config.model_id;
+    current.model_name = session_.config.model;
+    current.context_window = session_.config.context_window;
+    current.reasoning_levels = session_.config.reasoning_levels;
+    if (current.reasoning_levels.empty()) current.reasoning_levels = DefaultReasoningLevels();
+    std::wstring label = L"Current / " + Utf8ToWide(session_.config.model);
+    SendMessageW(model_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    model_choices_.push_back(std::move(current));
+    selected = static_cast<int>(model_choices_.size()) - 1;
+  }
+  if (selected < 0) {
+    if (!model_choices_.empty()) {
+      selected = 0;
+    } else {
+      SendMessageW(model_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"No model configured"));
+      SendMessageW(model_combo_, CB_SETCURSEL, 0, 0);
+      EnableWindow(model_combo_, FALSE);
+      return;
+    }
+  }
+  SendMessageW(model_combo_, CB_SETCURSEL, selected, 0);
+  EnableWindow(model_combo_, !running_ && !model_choices_.empty());
+}
+
+void MainWindow::RefreshEffortCombo() {
+  if (!effort_combo_) return;
+  SendMessageW(effort_combo_, CB_RESETCONTENT, 0, 0);
+  if (session_.config.model.empty() && session_.config.reasoning_levels.empty()) {
+    SendMessageW(effort_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"—"));
+    SendMessageW(effort_combo_, CB_SETCURSEL, 0, 0);
+    EnableWindow(effort_combo_, FALSE);
+    return;
+  }
+  std::vector<std::string> levels = session_.config.reasoning_levels;
+  if (levels.empty()) {
+    int index = CurrentModelChoiceIndex();
+    if (index >= 0) levels = model_choices_[static_cast<std::size_t>(index)].reasoning_levels;
+  }
+  if (levels.empty()) levels = DefaultReasoningLevels();
+  int selected = -1;
+  for (std::size_t i = 0; i < levels.size(); ++i) {
+    SendMessageW(effort_combo_, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(Utf8ToWide(levels[i]).c_str()));
+    if (levels[i] == session_.config.reasoning_effort) selected = static_cast<int>(i);
+  }
+  if (selected < 0) {
+    selected = 0;
+    if (session_.config.reasoning_effort != levels.front()) {
+      session_.config.reasoning_effort = levels.front();
+      session_.SaveConfig();
+      if (agent_ && !running_) agent_->ApplyConfig(session_.config);
+    }
+  }
+  SendMessageW(effort_combo_, CB_SETCURSEL, selected, 0);
+  EnableWindow(effort_combo_, !running_ && !session_.config.model.empty());
+}
+
+int MainWindow::CurrentModelChoiceIndex() const {
+  for (std::size_t i = 0; i < model_choices_.size(); ++i) {
+    const ModelChoice& choice = model_choices_[i];
+    if (!session_.config.provider_id.empty() && choice.provider_id == session_.config.provider_id &&
+        choice.protocol == session_.config.provider &&
+        (choice.model_id == session_.config.model_id || choice.model_name == session_.config.model)) {
+      return static_cast<int>(i);
+    }
+  }
+  for (std::size_t i = 0; i < model_choices_.size(); ++i) {
+    const ModelChoice& choice = model_choices_[i];
+    if (choice.model_name == session_.config.model && choice.protocol == session_.config.provider) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+std::string MainWindow::CurrentReasoning() const {
+  if (!session_.config.reasoning_effort.empty()) return session_.config.reasoning_effort;
+  return session_.config.reasoning_levels.empty() ? "medium" : session_.config.reasoning_levels.front();
+}
+
+void MainWindow::ApplyModelChoice(int index) {
+  if (running_ || index < 0 || index >= static_cast<int>(model_choices_.size())) return;
+  const ModelChoice choice = model_choices_[static_cast<std::size_t>(index)];
+  if (choice.model_name.empty()) return;
+  if (!session_.config.provider.empty() && choice.protocol != session_.config.provider && !session_.items.empty()) {
+    int answer = MessageBoxW(hwnd_,
+                             L"Changing the API protocol needs a new session because the transcript formats differ.\n\n"
+                             L"Create a new session with this model now?",
+                             L"Feather", MB_YESNO | MB_ICONQUESTION);
+    if (answer == IDYES) {
+      ModelChoice copy = choice;
+      NewSession(&copy);
+    } else {
+      RefreshModelCombo();
+    }
+    return;
+  }
+  session_.config.provider_id = choice.provider_id;
+  session_.config.model_id = choice.model_id;
+  session_.config.provider = choice.protocol;
+  session_.config.api_base = choice.base_url;
+  session_.config.api_key_env = choice.api_key_env;
+  session_.config.model = choice.model_name;
+  session_.config.context_window = choice.context_window;
+  session_.config.reasoning_levels = choice.reasoning_levels;
+  std::string reasoning = session_.config.reasoning_effort;
+  bool found = false;
+  for (const std::string& level : session_.config.reasoning_levels) {
+    if (level == reasoning) found = true;
+  }
+  if (!found) reasoning = session_.config.reasoning_levels.empty() ? "medium" : session_.config.reasoning_levels.front();
+  session_.config.reasoning_effort = reasoning;
+  session_.SaveConfig();
+  if (agent_ && !running_) agent_->ApplyConfig(session_.config);
+  EnableWindow(send_button_, !running_ && !session_.config.model.empty());
+  EnableWindow(effort_combo_, !running_ && !session_.config.model.empty());
+  RefreshEffortCombo();
   UpdateHeader();
+  UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
+}
+
+void MainWindow::ApplyReasoningChoice() {
+  if (running_) return;
+  int index = static_cast<int>(SendMessageW(effort_combo_, CB_GETCURSEL, 0, 0));
+  if (index < 0) return;
+  int length = static_cast<int>(SendMessageW(effort_combo_, CB_GETLBTEXTLEN, index, 0));
+  if (length < 0) return;
+  std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+  SendMessageW(effort_combo_, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(&text[0]));
+  text.resize(static_cast<std::size_t>(length));
+  session_.config.reasoning_effort = WideToUtf8(text);
+  session_.SaveConfig();
+  if (agent_ && !running_) agent_->ApplyConfig(session_.config);
+  UpdateHeader();
+  UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
 }
 
 void MainWindow::OpenSettings() {
   if (running_) return;
   SettingsResult settings;
-  settings.config = session_.id.empty() ? global_config_ : session_.config;
-  if (!ShowSettingsDialog(hwnd_, &settings)) return;
-  if (settings.clear_key) {
-    ClearApiKey();
-  } else {
-    std::string key = Trim(settings.new_key);
-    if (!key.empty() && !SaveApiKey(key)) {
-      MessageBoxW(hwnd_, L"The API key could not be encrypted and saved for this Windows account.",
+  if (!ShowSettingsDialog(hwnd_, instance_, app_settings_, &settings)) return;
+  app_settings_ = settings.settings;
+  app_settings_.Save(SettingsPath());
+  for (const ProviderSpec& provider : app_settings_.providers) {
+    auto key = settings.keys.find(provider.id);
+    std::string value = key == settings.keys.end() ? std::string() : Trim(key->second);
+    if (!SaveProviderKey(provider.id, value)) {
+      MessageBoxW(hwnd_, L"An API key could not be encrypted and saved for this Windows account.",
                   L"Feather", MB_OK | MB_ICONWARNING);
+      break;
     }
   }
-  bool provider_changed = !session_.id.empty() && settings.config.provider != session_.config.provider;
-  global_config_ = settings.config;
-  global_config_.Save(ConfigPath());
-  show_reasoning_ = settings.config.show_reasoning;
+  for (const std::string& id : settings.removed_key_ids) ClearProviderKey(id);
+  for (const std::string& id : ProviderKeyIds()) {
+    if (!app_settings_.FindProvider(id)) ClearProviderKey(id);
+  }
+  show_reasoning_ = app_settings_.show_reasoning;
   chat_.SetShowReasoning(show_reasoning_);
-  if (provider_changed && !session_.items.empty()) {
-    int answer = MessageBoxW(hwnd_,
-                             L"Changing the provider in a conversation that already has messages would need the "
-                             L"transcript converted to another API format. Feather starts a new session instead.\n\n"
-                             L"Create the new session now?",
-                             L"Feather", MB_YESNO | MB_ICONQUESTION);
-    if (answer == IDYES) NewSession();
-    else UpdateHeader();
-    return;
-  }
-  if (agent_ && !running_) {
-    session_.config = settings.config;
-    session_.SaveConfig();
-    agent_->ApplyConfig(session_.config);
-  }
+  EnsureActiveWorkspace();
+  RefreshSessions();
+  ApplyGeneralSettingsToSession();
+  ApplyCurrentModelToSession();
+  RefreshModelCombo();
+  if (session_.config.model.empty() && !model_choices_.empty() && !running_) ApplyModelChoice(0);
+  RefreshEffortCombo();
+  RebuildChatFromSession();
   UpdateHeader();
+  UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
+}
+
+void MainWindow::ApplyCurrentModelToSession() {
+  if (session_.id.empty() || session_.config.model.empty()) return;
+  const ProviderSpec* provider = app_settings_.FindProvider(session_.config.provider_id);
+  const ModelSpec* model = provider ? app_settings_.FindModel(provider->id, session_.config.model_id) : nullptr;
+  if (!provider || !model) return;
+  if (!session_.items.empty() && provider->protocol != session_.config.provider) return;
+  ApplyProviderToConfig(*provider, *model, session_.config.reasoning_effort, &session_.config);
+  session_.config.workspace_id = active_workspace_id_;
+  session_.SaveConfig();
+  if (agent_ && !running_) agent_->ApplyConfig(session_.config);
+}
+
+void MainWindow::ApplyGeneralSettingsToSession() {
+  if (session_.id.empty()) return;
+  session_.config.show_reasoning = app_settings_.show_reasoning;
+  session_.config.stream = app_settings_.stream;
+  session_.config.compaction_enabled = app_settings_.compaction_enabled;
+  session_.config.bash_timeout_s = app_settings_.bash_timeout_s;
+  session_.config.stream_idle_timeout_ms = app_settings_.stream_idle_timeout_ms;
+  session_.SaveConfig();
+  if (agent_ && !running_) agent_->ApplyConfig(session_.config);
 }
 
 void MainWindow::RevealDataFolder() { RevealInExplorer(FeatherHome()); }
@@ -1031,18 +1530,29 @@ void MainWindow::ShowAbout() {
 
 void MainWindow::RebuildChatFromSession() {
   chat_.SetShowReasoning(show_reasoning_);
-  chat_.SetEntries(EntriesFromSession(session_));
+  std::vector<ChatEntry> entries = EntriesFromSession(session_);
+  if (session_.config.model.empty()) {
+    ChatEntry notice;
+    notice.kind = ChatEntry::Kind::Notice;
+    notice.text = L"No model is configured. Open Settings → Models to add a provider, a model and its reasoning "
+                  L"levels. The model and reasoning menus beside the input will then become active.";
+    entries.insert(entries.begin(), notice);
+  }
+  chat_.SetEntries(std::move(entries));
 }
 
 void MainWindow::UpdateHeader() {
   std::wstring title = Utf8ToWide(session_.title.empty() ? "New session" : session_.title);
   SetWindowTextW(title_label_, title.c_str());
   std::wstring path = Utf8ToWide(session_.config.workdir);
-  if (path.empty()) path = L"(no folder)";
+  if (path.empty()) path = L"(no workspace)";
   path += L"  ·  ";
-  path += ProviderLabel(session_.config.provider);
+  const ProviderSpec* provider = app_settings_.FindProvider(session_.config.provider_id);
+  path += provider ? Utf8ToWide(provider->name)
+                   : (session_.config.provider.empty() ? std::wstring(L"No provider")
+                                                       : Utf8ToWide(ProtocolLabel(session_.config.provider)));
   path += L" / ";
-  path += Utf8ToWide(session_.config.model);
+  path += Utf8ToWide(session_.config.model.empty() ? "no model" : session_.config.model);
   SetWindowTextW(path_label_, path.c_str());
   std::wstring caption = L"Feather - " + title;
   SetWindowTextW(hwnd_, caption.c_str());
@@ -1050,8 +1560,12 @@ void MainWindow::UpdateHeader() {
 
 void MainWindow::UpdateStatusBar(const Meta& meta, double live_elapsed) {
   std::wstring state = running_ ? L"Working…" : (meta.status == "idle" ? L"Ready" : Utf8ToWide(meta.status));
-  std::wstring first = state + L"  ·  " + ProviderLabel(session_.config.provider) + L" / " +
-                       Utf8ToWide(session_.config.model);
+  const ProviderSpec* provider = app_settings_.FindProvider(session_.config.provider_id);
+  std::wstring first = state + L"  ·  " +
+                       (provider ? Utf8ToWide(provider->name)
+                                 : (session_.config.provider.empty() ? std::wstring(L"No provider")
+                                                                     : Utf8ToWide(ProtocolLabel(session_.config.provider)))) +
+                       L" / " + Utf8ToWide(session_.config.model.empty() ? "no model" : session_.config.model);
   std::wstring second = L"context " + Comma(meta.last_context_tokens);
   if (session_.config.context_window > 0) second += L" / " + Comma(session_.config.context_window);
   second += L" tokens  ·  turn " + std::to_wstring(meta.turn);
@@ -1066,12 +1580,14 @@ void MainWindow::UpdateStatusBar(const Meta& meta, double live_elapsed) {
 void MainWindow::SetBusy(bool busy) {
   running_ = busy;
   EnableWindow(input_edit_, !busy);
-  EnableWindow(send_button_, !busy);
+  EnableWindow(send_button_, !busy && !session_.config.model.empty());
   EnableWindow(stop_button_, busy);
   EnableWindow(new_button_, !busy);
-  EnableWindow(session_list_, !busy);
+  EnableWindow(session_tree_, !busy);
   EnableWindow(folder_button_, !busy);
   EnableWindow(settings_button_, !busy);
+  EnableWindow(model_combo_, !busy && !model_choices_.empty());
+  EnableWindow(effort_combo_, !busy && !session_.config.model.empty());
   if (HMENU menu = GetMenu(hwnd_)) {
     EnableMenuItem(menu, ID_STOP, MF_BYCOMMAND | (busy ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, ID_NEW_SESSION, MF_BYCOMMAND | (busy ? MF_GRAYED : MF_ENABLED));
@@ -1085,8 +1601,12 @@ void MainWindow::SetBusy(bool busy) {
 }
 
 void MainWindow::SetStatusText(const std::wstring& text) {
-  std::wstring first = text + L"  ·  " + ProviderLabel(session_.config.provider) + L" / " +
-                       Utf8ToWide(session_.config.model);
+  const ProviderSpec* provider = app_settings_.FindProvider(session_.config.provider_id);
+  std::wstring first = text + L"  ·  " +
+                       (provider ? Utf8ToWide(provider->name)
+                                 : (session_.config.provider.empty() ? std::wstring(L"No provider")
+                                                                     : Utf8ToWide(ProtocolLabel(session_.config.provider)))) +
+                       L" / " + Utf8ToWide(session_.config.model.empty() ? "no model" : session_.config.model);
   SendMessageW(status_bar_, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(first.c_str()));
 }
 
@@ -1155,19 +1675,26 @@ void MainWindow::SaveUiState() {
   root["selected"] = selected_id_;
   root["show_reasoning"] = show_reasoning_;
   WriteFileAtomic(DataFilePath("ui.json"), root.dump(1) + "\n");
-  global_config_.show_reasoning = show_reasoning_;
-  global_config_.Save(ConfigPath());
+  app_settings_.show_reasoning = show_reasoning_;
+  if (!active_workspace_id_.empty()) app_settings_.selected_workspace = active_workspace_id_;
+  app_settings_.Save(SettingsPath());
 }
 
 void MainWindow::LoadUiState() {
-  global_config_ = Config::Load(ConfigPath());
-  show_reasoning_ = global_config_.show_reasoning;
+  app_settings_ = AppSettings::Load(SettingsPath());
+  app_settings_.EnsureDefaultWorkspace();
+  active_workspace_id_ = app_settings_.selected_workspace;
+  if (!app_settings_.FindWorkspace(active_workspace_id_) && !app_settings_.workspaces.empty()) {
+    active_workspace_id_ = app_settings_.workspaces.front().id;
+  }
+  show_reasoning_ = app_settings_.show_reasoning;
   std::string raw;
   if (!ReadFile(DataFilePath("ui.json"), &raw)) return;
   Json root = Json::Parse(raw, nullptr);
   if (!root.is_object()) return;
   selected_id_ = root["selected"].as_string();
   show_reasoning_ = root["show_reasoning"].as_bool(show_reasoning_);
+  app_settings_.show_reasoning = show_reasoning_;
   const Json& bounds = root["bounds"];
   if (bounds.is_object()) {
     long left = static_cast<long>(bounds["left"].as_int64(0));
@@ -1258,9 +1785,11 @@ void MainWindow::OnTurnEndNotify(LPARAM lparam) {
   }
   RebuildChatFromSession();
   ShowTurnResult(status, summary);
-  SetBusy(false);
   RefreshSessions();
-  SelectSessionInList(selected_id_);
+  RefreshModelCombo();
+  if (session_.config.model.empty() && !model_choices_.empty() && !running_) ApplyModelChoice(0);
+  RefreshEffortCombo();
+  SetBusy(false);
   UpdateHeader();
   UpdateStatusBar(session_.meta, session_.meta.elapsed_s);
   SetFocus(input_edit_);

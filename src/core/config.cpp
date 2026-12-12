@@ -27,12 +27,62 @@ double ReadDouble(const Json& value, double fallback) {
   return value.is_number() ? value.as_double(fallback) : fallback;
 }
 
+const char* kEntropy = "Feather/v1";
+
+bool ProtectKey(const std::string& key, std::string* blob) {
+  DATA_BLOB plain;
+  plain.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(key.data()));
+  plain.cbData = static_cast<DWORD>(key.size());
+  DATA_BLOB entropy;
+  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kEntropy));
+  entropy.cbData = static_cast<DWORD>(std::strlen(kEntropy));
+  DATA_BLOB encrypted;
+  if (!CryptProtectData(&plain, L"Feather API key", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN,
+                        &encrypted)) {
+    return false;
+  }
+  blob->assign(reinterpret_cast<char*>(encrypted.pbData), encrypted.cbData);
+  LocalFree(encrypted.pbData);
+  return true;
+}
+
+bool UnprotectKey(const std::string& blob, std::string* key) {
+  if (blob.empty()) return false;
+  DATA_BLOB encrypted;
+  encrypted.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(blob.data()));
+  encrypted.cbData = static_cast<DWORD>(blob.size());
+  DATA_BLOB entropy;
+  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kEntropy));
+  entropy.cbData = static_cast<DWORD>(std::strlen(kEntropy));
+  DATA_BLOB plain;
+  if (!CryptUnprotectData(&encrypted, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &plain)) {
+    return false;
+  }
+  key->assign(reinterpret_cast<char*>(plain.pbData), plain.cbData);
+  LocalFree(plain.pbData);
+  return true;
+}
+
+Json ReadAuthRoot() {
+  std::string raw;
+  if (!ReadFile(AuthPath(), &raw)) return Json::Object();
+  Json root = Json::Parse(raw, nullptr);
+  return root.is_object() ? root : Json::Object();
+}
+
+bool WriteAuthRoot(const Json& root) {
+  return WriteFileAtomic(AuthPath(), root.dump(1) + "\n");
+}
+
 }  // namespace
 
 Config Config::FromJson(const Json& value) {
   Config cfg;
   if (!value.is_object()) return cfg;
   cfg.model = ReadString(value["model"], cfg.model);
+  cfg.model_id = ReadString(value["model_id"], cfg.model_id);
+  cfg.provider_id = ReadString(value["provider_id"], cfg.provider_id);
+  cfg.workspace_id = ReadString(value["workspace_id"], cfg.workspace_id);
   cfg.api_base = ReadString(value["api_base"], cfg.api_base);
   cfg.provider = ReadString(value["provider"], cfg.provider);
   cfg.api_key_env = ReadString(value["api_key_env"], cfg.api_key_env);
@@ -40,6 +90,12 @@ Config Config::FromJson(const Json& value) {
   cfg.stream = ReadBool(value["stream"], cfg.stream);
   cfg.prompt_cache_key = ReadBool(value["prompt_cache_key"], cfg.prompt_cache_key);
   cfg.reasoning_effort = ReadString(value["reasoning_effort"], cfg.reasoning_effort);
+  if (value["reasoning_levels"].is_array()) {
+    cfg.reasoning_levels.clear();
+    for (const Json& level : value["reasoning_levels"].array_items()) {
+      if (level.is_string() && !level.as_string().empty()) cfg.reasoning_levels.push_back(level.as_string());
+    }
+  }
   cfg.reasoning_summary = ReadString(value["reasoning_summary"], cfg.reasoning_summary);
   cfg.service_tier = ReadString(value["service_tier"], cfg.service_tier);
   cfg.max_output_tokens = ReadInt(value["max_output_tokens"], cfg.max_output_tokens);
@@ -81,6 +137,9 @@ Config Config::FromJson(const Json& value) {
 Json Config::ToJson() const {
   Json out = Json::Object();
   out["model"] = model;
+  if (!model_id.empty()) out["model_id"] = model_id;
+  if (!provider_id.empty()) out["provider_id"] = provider_id;
+  if (!workspace_id.empty()) out["workspace_id"] = workspace_id;
   out["api_base"] = api_base;
   out["provider"] = provider;
   out["api_key_env"] = api_key_env;
@@ -88,6 +147,11 @@ Json Config::ToJson() const {
   out["stream"] = stream;
   out["prompt_cache_key"] = prompt_cache_key;
   out["reasoning_effort"] = reasoning_effort;
+  if (!reasoning_levels.empty()) {
+    Json levels = Json::Array();
+    for (const std::string& level : reasoning_levels) levels.push_back(level);
+    out["reasoning_levels"] = levels;
+  }
   if (!reasoning_summary.empty()) out["reasoning_summary"] = reasoning_summary;
   if (!service_tier.empty()) out["service_tier"] = service_tier;
   if (max_output_tokens > 0) out["max_output_tokens"] = max_output_tokens;
@@ -148,59 +212,98 @@ std::vector<std::string> KnownProviders() { return {"openai-responses", "openai-
 std::vector<std::string> ReasoningEfforts() { return {"none", "low", "medium", "high", "xhigh"}; }
 
 bool SaveApiKey(const std::string& key) {
+  Json root = ReadAuthRoot();
   if (key.empty()) {
-    ClearApiKey();
-    return true;
+    root.erase("api_key");
+  } else {
+    std::string blob;
+    if (!ProtectKey(key, &blob)) return false;
+    root["api_key"] = Base64Encode(blob);
   }
-  DATA_BLOB plain;
-  plain.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(key.data()));
-  plain.cbData = static_cast<DWORD>(key.size());
-  DATA_BLOB entropy;
-  const char* extra = "Feather/v1";
-  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(extra));
-  entropy.cbData = static_cast<DWORD>(std::strlen(extra));
-  DATA_BLOB encrypted;
-  if (!CryptProtectData(&plain, L"Feather API key", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN,
-                        &encrypted)) {
-    return false;
-  }
-  Json root = Json::Object();
-  root["api_key"] = Base64Encode(std::string(reinterpret_cast<char*>(encrypted.pbData), encrypted.cbData));
   root["scheme"] = "dpapi-user";
-  LocalFree(encrypted.pbData);
-  return WriteFileAtomic(AuthPath(), root.dump(1) + "\n");
+  return WriteAuthRoot(root);
 }
 
 bool LoadApiKey(std::string* key) {
-  std::string raw;
-  if (!ReadFile(AuthPath(), &raw)) return false;
-  Json root = Json::Parse(raw, nullptr);
+  Json root = ReadAuthRoot();
   std::string blob;
   if (!Base64Decode(root["api_key"].as_string(), &blob) || blob.empty()) return false;
-  DATA_BLOB encrypted;
-  encrypted.pbData = reinterpret_cast<BYTE*>(&blob[0]);
-  encrypted.cbData = static_cast<DWORD>(blob.size());
-  DATA_BLOB entropy;
-  const char* extra = "Feather/v1";
-  entropy.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(extra));
-  entropy.cbData = static_cast<DWORD>(std::strlen(extra));
-  DATA_BLOB plain;
-  if (!CryptUnprotectData(&encrypted, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &plain)) {
-    return false;
-  }
-  key->assign(reinterpret_cast<char*>(plain.pbData), plain.cbData);
-  LocalFree(plain.pbData);
-  return true;
+  return UnprotectKey(blob, key);
 }
 
 void ClearApiKey() {
-  DeleteFileW(AuthPath().c_str());
+  Json root = ReadAuthRoot();
+  root.erase("api_key");
+  if (root["keys"].is_object() && !root["keys"].size()) root.erase("keys");
+  if (root.size() == 0) {
+    DeleteFileW(AuthPath().c_str());
+  } else {
+    WriteAuthRoot(root);
+  }
+}
+
+bool SaveProviderKey(const std::string& provider_id, const std::string& key) {
+  if (provider_id.empty()) return false;
+  Json root = ReadAuthRoot();
+  if (!root["keys"].is_object()) root["keys"] = Json::Object();
+  if (key.empty()) {
+    root["keys"].erase(provider_id);
+  } else {
+    std::string blob;
+    if (!ProtectKey(key, &blob)) return false;
+    root["keys"][provider_id] = Base64Encode(blob);
+  }
+  root["scheme"] = "dpapi-user";
+  return WriteAuthRoot(root);
+}
+
+bool LoadProviderKey(const std::string& provider_id, std::string* key) {
+  Json root = ReadAuthRoot();
+  std::string blob;
+  if (root["keys"].is_object()) {
+    if (!Base64Decode(root["keys"][provider_id].as_string(), &blob) || blob.empty()) {
+      if (provider_id != "legacy") return false;
+    }
+  }
+  if (blob.empty()) {
+    // A migrated pre-registry key is available to the first provider only.
+    if (!Base64Decode(root["api_key"].as_string(), &blob) || blob.empty()) return false;
+  }
+  return UnprotectKey(blob, key);
+}
+
+void ClearProviderKey(const std::string& provider_id) {
+  if (provider_id.empty()) return;
+  Json root = ReadAuthRoot();
+  if (root["keys"].is_object()) root["keys"].erase(provider_id);
+  if (provider_id == "legacy") root.erase("api_key");
+  if (root["keys"].is_object() && root["keys"].size() == 0) root.erase("keys");
+  if (root.size() == 0) {
+    DeleteFileW(AuthPath().c_str());
+  } else {
+    WriteAuthRoot(root);
+  }
+}
+
+std::vector<std::string> ProviderKeyIds() {
+  std::vector<std::string> ids;
+  Json root = ReadAuthRoot();
+  if (root["keys"].is_object()) {
+    for (const auto& item : root["keys"].object_items()) {
+      if (!item.second.as_string().empty()) ids.push_back(item.first);
+    }
+  }
+  return ids;
 }
 
 std::string ResolveApiKey(const Config& config) {
   if (config.auth == "none") return std::string();
   std::string key;
-  if (LoadApiKey(&key) && !key.empty()) return key;
+  if (!config.provider_id.empty()) {
+    if (LoadProviderKey(config.provider_id, &key) && !key.empty()) return key;
+  } else if (LoadApiKey(&key) && !key.empty()) {
+    return key;
+  }
   if (!config.api_key_env.empty()) {
     key = GetEnvUtf8(Utf8ToWide(config.api_key_env).c_str());
     if (!key.empty()) return key;

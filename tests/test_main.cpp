@@ -7,6 +7,7 @@
 #include "common/json.h"
 #include "common/util.h"
 #include "core/config.h"
+#include "core/appsettings.h"
 #include "core/http.h"
 #include "core/paths.h"
 #include "core/pricing.h"
@@ -96,6 +97,40 @@ int main() {
   ShellResult slow = runner.Run("ping -n 20 127.0.0.1 >nul", work, 1, nullptr,
                                 PathJoin(test_home, L"slow.txt"));
   Check(slow.launched && slow.killed, "shell timeout kills the command");
+
+  AppSettings app;
+  ProviderSpec provider;
+  provider.id = "provider-test";
+  provider.name = "Test provider";
+  provider.protocol = "openai-chat";
+  provider.base_url = "http://127.0.0.1:9999/v1";
+  ModelSpec model;
+  model.id = "model-test";
+  model.name = "test-model";
+  model.context_window = 1048576;
+  model.reasoning_levels = {"off", "low", "high", "max"};
+  provider.models.push_back(model);
+  app.providers.push_back(provider);
+  WorkspaceSpec workspace;
+  workspace.id = "workspace-test";
+  workspace.name = "Test workspace";
+  workspace.path = WideToUtf8(work);
+  app.workspaces.push_back(workspace);
+  app.selected_workspace = workspace.id;
+  Check(app.Save(PathJoin(test_home, L"settings.json")), "app settings save");
+  AppSettings loaded_app = AppSettings::Load(PathJoin(test_home, L"settings.json"));
+  Check(loaded_app.providers.size() == 1 && loaded_app.providers[0].models.size() == 1, "app settings reload");
+  Check(loaded_app.providers[0].models[0].reasoning_levels.size() == 4, "model reasoning levels");
+  Config built = BuildSessionConfig(loaded_app, loaded_app.providers[0], loaded_app.providers[0].models[0], "max",
+                                    loaded_app.workspaces[0]);
+  Check(built.provider_id == provider.id && built.model_id == model.id, "session config provider ids");
+  Check(built.context_window == 1048576 && built.reasoning_effort == "max", "session config model fields");
+
+  Check(SaveProviderKey(provider.id, "secret-value"), "provider key save");
+  std::string stored_key;
+  Check(LoadProviderKey(provider.id, &stored_key) && stored_key == "secret-value", "provider key dpapi");
+  ClearProviderKey(provider.id);
+  Check(!LoadProviderKey(provider.id, &stored_key), "provider key clear");
 
   if (failures) {
     std::printf("%d test(s) failed\n", failures);
