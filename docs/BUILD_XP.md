@@ -84,6 +84,11 @@ an HTTPS handshake error and says so, instead of a generic network failure.
   normally `C:\Documents and Settings\<user>\Application Data\Feather`.
 - Feather uses `GetTickCount`-safe arithmetic and avoids `GetTickCount64`, `SetProcessDPIAware`,
   `std::filesystem`, `PathCch*` and other Vista+ APIs.
+- The C++ runtime itself calls `EncodePointer` and `DecodePointer`, which Windows gained in **XP SP2**; on an
+  earlier XP the executable reports "the procedure entry point DecodePointer could not be located". The XP build
+  therefore links `src/common/xpcompat.asm`, which defines those two import slots as identity functions, and is
+  linked with `/SAFESEH:NO` because the assembler module has no handler table. Plain XP SP3 is the supported
+  target; this only keeps the loader quiet on older service packs.
 - The shell tool invokes `cmd.exe /d /s /c` through a temporary `.cmd` file, waits with a timeout, and owns
   the process tree through a job object, so a stopped turn also stops the command and its children.
 - No sandbox: commands run with the user's permissions. Use a restricted XP account or a VM for work you do

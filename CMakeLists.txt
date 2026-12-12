@@ -22,12 +22,24 @@ add_compile_definitions(
 )
 
 if(MSVC)
-  add_compile_options(/W4 /Zc:__cplusplus /utf-8)
-  add_compile_options(/wd4996)
+  # C++ only: the XP build also assembles a small .asm file, and MASM rejects cl.exe switches.
+  add_compile_options(
+    $<$<COMPILE_LANGUAGE:CXX>:/W4>
+    $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
+    $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
+    $<$<COMPILE_LANGUAGE:CXX>:/wd4996>
+  )
   # The Windows 7.1A headers shipped for XP predate /permissive-, and objbase.h does not parse under it.
   if(NOT FEATHER_XP)
-    add_compile_options(/permissive-)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/permissive->)
   endif()
+endif()
+
+# The XP build masks the two runtime imports that only exist from XP SP2 on; see xpcompat.asm.
+set(FEATHER_XP_COMPAT_SOURCES)
+if(FEATHER_XP AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  enable_language(ASM_MASM)
+  set(FEATHER_XP_COMPAT_SOURCES src/common/xpcompat.asm)
 endif()
 
 add_library(feather_core STATIC
@@ -52,6 +64,7 @@ endif()
 
 add_executable(feather WIN32
   src/main.cpp
+  ${FEATHER_XP_COMPAT_SOURCES}
   src/ui/chatview.cpp
   src/ui/mainwindow.cpp
   src/ui/settings.cpp
@@ -79,7 +92,9 @@ endif()
 
 set_target_properties(feather PROPERTIES OUTPUT_NAME "Feather")
 if(MSVC AND FEATHER_XP)
-  target_link_options(feather PRIVATE /SUBSYSTEM:WINDOWS,5.01)
+  # SafeSEH came with XP SP2, and the tiny assembler shim has no handler table, so the XP image is built
+  # without it rather than failing the link.
+  target_link_options(feather PRIVATE /SUBSYSTEM:WINDOWS,5.01 /SAFESEH:NO)
 endif()
 if(MSVC)
   # The manifest is compiled from resources.rc (common controls v6 + XP-compatible
